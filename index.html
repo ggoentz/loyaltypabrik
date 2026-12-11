@@ -370,7 +370,7 @@
                     <div>
                         <h3 class="font-bold text-sm text-emerald-400">1-Frame AI Vision (Layar Penuh)</h3>
                         <p class="text-[11px] text-slate-300">
-                            Pilih kamera sesuai kondisi warung. Mode <strong>Kamera Depan (Selfie)</strong> cocok ditaruh di meja agar pembeli bisa foto sendiri secara bergantian.
+                            Pilih kamera sesuai kondisi warung. Mode <strong>Kamera Depan (Selfie)</strong> menampilkan gambar normal (tidak terbalik) agar tulisan rokok/kemasan terbaca jelas.
                         </p>
                     </div>
                     <div class="grid grid-cols-2 gap-2">
@@ -484,21 +484,25 @@
         <!-- ========================================================= -->
         <div id="ai-cam-wrapper" class="hidden fixed inset-0 z-50 bg-black flex flex-col">
             <!-- Header Full Screen -->
-            <div class="bg-slate-950/90 px-3 py-2.5 flex justify-between items-center gap-1.5 border-b border-slate-800">
-                <span id="ai-face-live-badge" class="bg-amber-500 text-slate-950 text-[11px] font-extrabold px-2.5 py-1.5 rounded-full truncate">
+            <div class="bg-slate-950/90 px-2.5 py-2 flex flex-wrap justify-between items-center gap-1.5 border-b border-slate-800">
+                <span id="ai-face-live-badge" class="bg-amber-500 text-slate-950 text-[10px] font-extrabold px-2 py-1 rounded-full truncate max-w-[125px]">
                     Mencari wajah...
                 </span>
-                <div class="flex items-center gap-1.5 shrink-0">
+                <div class="flex items-center gap-1 shrink-0">
                     <button type="button" id="btn-switch-ai-cam"
-                        class="bg-sky-400 hover:bg-sky-300 text-slate-950 text-[11px] font-extrabold px-2.5 py-1.5 rounded-full shadow">
+                        class="bg-sky-400 hover:bg-sky-300 text-slate-950 text-[10px] font-extrabold px-2 py-1 rounded-full shadow">
                         Kamera: Depan
                     </button>
+                    <button type="button" id="btn-toggle-mirror"
+                        class="bg-slate-700 text-slate-200 text-[10px] font-bold px-2 py-1 rounded-full">
+                        Cermin: OFF
+                    </button>
                     <button type="button" id="btn-toggle-auto-save"
-                        class="bg-emerald-600 text-white text-[11px] font-bold px-2.5 py-1.5 rounded-full shadow">
+                        class="bg-emerald-600 text-white text-[10px] font-bold px-2 py-1 rounded-full shadow">
                         Auto: ON
                     </button>
                     <button type="button" id="btn-stop-ai-cam"
-                        class="bg-red-600 hover:bg-red-700 text-white text-[11px] font-bold px-2.5 py-1.5 rounded-full">
+                        class="bg-red-600 hover:bg-red-700 text-white text-[10px] font-bold px-2 py-1 rounded-full">
                         Tutup
                     </button>
                 </div>
@@ -525,7 +529,7 @@
                     <!-- Kotak Fokus Barang Bawah -->
                     <div class="w-full h-44 border-2 border-dashed border-emerald-400/80 rounded-2xl flex items-end justify-center pb-2">
                         <span class="bg-black/70 text-emerald-300 text-xs font-bold px-3 py-1 rounded-full">
-                            Pegang / Taruh Barang di Kotak Ini (Bungkus / Stick)
+                            Hadapkan Merek Barang ke Kamera (Bungkus / Stick)
                         </span>
                     </div>
                 </div>
@@ -534,7 +538,7 @@
             <!-- Footer Kontrol Tombol Besar -->
             <div class="bg-slate-950/95 px-4 py-3.5 border-t border-slate-800 space-y-2">
                 <p id="ai-vision-status" class="text-xs text-center text-slate-200 font-medium">
-                    Auto-Simpan aktif: Hadapkan wajah & barang ke kamera untuk simpan otomatis, lalu ganti pembeli berikutnya.
+                    Auto-Simpan aktif: Hadapkan wajah & merek barang ke kamera untuk simpan otomatis, lalu ganti pembeli berikutnya.
                 </p>
                 <button id="btn-snap-ai-vision"
                     class="w-full max-w-md mx-auto block bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold py-4 rounded-full text-sm shadow-lg">
@@ -647,63 +651,4 @@
                         </p>
                         <div>
                             <label class="block text-xs font-semibold text-slate-600 mb-1">Gemini API Key</label>
-                            <input id="ai-gemini-key-input" type="password" placeholder="AIzaSy..."
-                                class="w-full border border-slate-300 bg-white rounded-xl px-3.5 py-2.5 text-xs">
-                        </div>
-                        <div>
-                            <label class="block text-xs font-semibold text-slate-600 mb-1">Model Vision</label>
-                            <input id="ai-gemini-model-input" type="text" value="gemini-3.5-flash-lite"
-                                class="w-full border border-slate-300 bg-white rounded-xl px-3.5 py-2.5 text-xs">
-                        </div>
-                        <button id="btn-save-ai-settings"
-                            class="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-3 rounded-full text-xs shadow">
-                            SIMPAN PENGATURAN AI VISION
-                        </button>
-                    </div>
-                </div>
-            </div>
-        </div>
-
-        <!-- ========================================================= -->
-        <!-- MODAL KONFIRMASI TUKAR HADIAH                             -->
-        <!-- ========================================================= -->
-        <div id="modal-redeem-confirm" class="hidden fixed inset-0 bg-black/50 z-40 flex items-center justify-center p-5">
-            <div class="bg-white rounded-2xl p-5 w-full max-w-sm space-y-4 shadow-xl">
-                <h3 class="font-bold text-base text-slate-900">Konfirmasi Penukaran</h3>
-                <p id="modal-redeem-text" class="text-sm text-slate-600">-</p>
-                <div class="flex justify-end gap-2">
-                    <button id="btn-cancel-redeem" class="px-4 py-2 text-sm font-semibold text-slate-600">Batal</button>
-                    <button id="btn-confirm-redeem" class="px-4 py-2 text-sm font-bold bg-blue-800 text-white rounded-xl">Ya, Tukar</button>
-                </div>
-            </div>
-        </div>
-
-        <!-- ========================================================= -->
-        <!-- MODAL UBAH HARGA BARANG (BUNGKUS & STICK)                 -->
-        <!-- ========================================================= -->
-        <div id="modal-edit-price" class="hidden fixed inset-0 bg-black/50 z-40 flex items-center justify-center p-5">
-            <div class="bg-white rounded-2xl p-5 w-full max-w-sm space-y-3 shadow-xl">
-                <h3 id="modal-edit-prod-title" class="font-bold text-base text-slate-900">Ubah Harga Barang</h3>
-                <div>
-                    <label class="block text-xs font-semibold text-slate-600 mb-1">Harga Satuan Bungkus (Rp)</label>
-                    <input id="modal-edit-prod-bungkus" type="number"
-                        class="w-full border border-slate-300 rounded-xl px-3.5 py-2 text-sm">
-                </div>
-                <div>
-                    <label class="block text-xs font-semibold text-slate-600 mb-1">Harga Satuan Stick / Batang (Rp, 0 jika tidak ada)</label>
-                    <input id="modal-edit-prod-stick" type="number"
-                        class="w-full border border-slate-300 rounded-xl px-3.5 py-2 text-sm">
-                </div>
-                <div class="flex justify-end gap-2 pt-1">
-                    <button id="btn-cancel-edit-price" class="px-4 py-2 text-sm font-semibold text-slate-600">Batal</button>
-                    <button id="btn-save-edit-price" class="px-4 py-2 text-sm font-bold bg-blue-800 text-white rounded-xl">Simpan</button>
-                </div>
-            </div>
-        </div>
-
-    </div>
-
-    <!-- Menghubungkan ke Logika Aplikasi V3.2 -->
-    <script src="app.js?v=5"></script>
-</body>
-</html>
+                            <input id="ai-gemini-key-input" type="password" placeholder="AIzaSy
