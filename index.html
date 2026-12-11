@@ -365,18 +365,24 @@
                     </button>
                 </div>
 
-                <!-- TOMBOL PEMBUKA KAMERA FULL SCREEN AI VISION -->
+                <!-- TOMBOL PEMBUKA KAMERA FULL SCREEN AI VISION (DEPAN & BELAKANG) -->
                 <div class="bg-slate-900 text-white rounded-2xl p-4 space-y-3 shadow-md">
                     <div>
                         <h3 class="font-bold text-sm text-emerald-400">1-Frame AI Vision (Layar Penuh)</h3>
                         <p class="text-[11px] text-slate-300">
-                            Sorot wajah pembeli & barang dalam layar penuh. Mendukung deteksi otomatis tanpa klik maupun tombol manual.
+                            Pilih kamera sesuai kondisi warung. Mode <strong>Kamera Depan (Selfie)</strong> cocok ditaruh di meja agar pembeli bisa foto sendiri secara bergantian.
                         </p>
                     </div>
-                    <button id="btn-start-ai-cam"
-                        class="w-full bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold py-3.5 rounded-full text-xs shadow-lg">
-                        BUKA KAMERA FULL SCREEN (WAJAH + BARANG)
-                    </button>
+                    <div class="grid grid-cols-2 gap-2">
+                        <button id="btn-start-ai-cam-front"
+                            class="bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold py-3 px-2 rounded-2xl text-xs shadow-lg leading-tight">
+                            KAMERA DEPAN<br><span class="text-[10px] font-bold">(Selfie / Mandiri)</span>
+                        </button>
+                        <button id="btn-start-ai-cam-back"
+                            class="bg-sky-400 hover:bg-sky-300 text-slate-950 font-extrabold py-3 px-2 rounded-2xl text-xs shadow-lg leading-tight">
+                            KAMERA BELAKANG<br><span class="text-[10px] font-bold">(Kasir Warung)</span>
+                        </button>
+                    </div>
                 </div>
 
                 <!-- IDENTIFIKASI PEMBELI (HASIL WAJAH / MANUAL CADANGAN) -->
@@ -478,17 +484,21 @@
         <!-- ========================================================= -->
         <div id="ai-cam-wrapper" class="hidden fixed inset-0 z-50 bg-black flex flex-col">
             <!-- Header Full Screen -->
-            <div class="bg-slate-950/90 px-4 py-3 flex justify-between items-center gap-2 border-b border-slate-800">
-                <span id="ai-face-live-badge" class="bg-amber-500 text-slate-950 text-xs font-extrabold px-3 py-1.5 rounded-full truncate">
-                    Mencari wajah pembeli...
+            <div class="bg-slate-950/90 px-3 py-2.5 flex justify-between items-center gap-1.5 border-b border-slate-800">
+                <span id="ai-face-live-badge" class="bg-amber-500 text-slate-950 text-[11px] font-extrabold px-2.5 py-1.5 rounded-full truncate">
+                    Mencari wajah...
                 </span>
-                <div class="flex items-center gap-2 shrink-0">
+                <div class="flex items-center gap-1.5 shrink-0">
+                    <button type="button" id="btn-switch-ai-cam"
+                        class="bg-sky-400 hover:bg-sky-300 text-slate-950 text-[11px] font-extrabold px-2.5 py-1.5 rounded-full shadow">
+                        Kamera: Depan
+                    </button>
                     <button type="button" id="btn-toggle-auto-save"
-                        class="bg-emerald-600 text-white text-[11px] font-bold px-3 py-1.5 rounded-full shadow">
-                        Auto-Simpan: ON
+                        class="bg-emerald-600 text-white text-[11px] font-bold px-2.5 py-1.5 rounded-full shadow">
+                        Auto: ON
                     </button>
                     <button type="button" id="btn-stop-ai-cam"
-                        class="bg-red-600 hover:bg-red-700 text-white text-xs font-bold px-3 py-1.5 rounded-full">
+                        class="bg-red-600 hover:bg-red-700 text-white text-[11px] font-bold px-2.5 py-1.5 rounded-full">
                         Tutup
                     </button>
                 </div>
@@ -515,7 +525,7 @@
                     <!-- Kotak Fokus Barang Bawah -->
                     <div class="w-full h-44 border-2 border-dashed border-emerald-400/80 rounded-2xl flex items-end justify-center pb-2">
                         <span class="bg-black/70 text-emerald-300 text-xs font-bold px-3 py-1 rounded-full">
-                            Area Taruh Barang (Bungkus / Stick)
+                            Pegang / Taruh Barang di Kotak Ini (Bungkus / Stick)
                         </span>
                     </div>
                 </div>
@@ -524,7 +534,7 @@
             <!-- Footer Kontrol Tombol Besar -->
             <div class="bg-slate-950/95 px-4 py-3.5 border-t border-slate-800 space-y-2">
                 <p id="ai-vision-status" class="text-xs text-center text-slate-200 font-medium">
-                    Auto-Simpan aktif: Hadapkan wajah terdaftar ke kamera untuk simpan otomatis, atau tekan tombol di bawah.
+                    Auto-Simpan aktif: Hadapkan wajah & barang ke kamera untuk simpan otomatis, lalu ganti pembeli berikutnya.
                 </p>
                 <button id="btn-snap-ai-vision"
                     class="w-full max-w-md mx-auto block bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold py-4 rounded-full text-sm shadow-lg">
@@ -545,7 +555,7 @@
             </div>
 
             <div class="relative flex-1 bg-black overflow-hidden">
-                <video id="face-enroll-video" autoplay playsinline muted class="w-full h-full object-cover"></video>
+                <video id="face-enroll-video" autoplay playsinline muted class="w-full h-full object-cover" style="transform: scaleX(-1);"></video>
                 <div class="absolute inset-0 pointer-events-none flex items-center justify-center p-6">
                     <div class="w-64 h-80 border-2 border-dashed border-emerald-400 rounded-full flex items-end justify-center pb-3">
                         <span class="bg-black/70 text-emerald-300 text-xs font-semibold px-3 py-1 rounded-full">
@@ -693,7 +703,7 @@
 
     </div>
 
-    <!-- Menghubungkan ke Logika Aplikasi V3.1 -->
-    <script src="app.js?v=4"></script>
+    <!-- Menghubungkan ke Logika Aplikasi V3.2 -->
+    <script src="app.js?v=5"></script>
 </body>
 </html>
