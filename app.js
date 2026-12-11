@@ -105,6 +105,7 @@ function getProductUnitPrice(prod, unitType) {
 
 function showToast(message, isError = false) {
     const container = document.getElementById("toast-container");
+    if (!container) return;
     const el = document.createElement("div");
     el.className = `px-4 py-3 rounded-xl text-xs font-semibold text-white shadow-lg transition-opacity duration-300 ${
         isError ? "bg-red-600" : "bg-slate-900"
@@ -130,7 +131,8 @@ function showView(viewId) {
         "view-pos-settings"
     ];
     views.forEach((id) => {
-        document.getElementById(id).classList.toggle("hidden", id !== viewId);
+        const el = document.getElementById(id);
+        if (el) el.classList.toggle("hidden", id !== viewId);
     });
 }
 
@@ -848,7 +850,6 @@ function updateCameraModeUI() {
         ? "bg-sky-400 hover:bg-sky-300 text-slate-950 text-[11px] font-extrabold px-2.5 py-1.5 rounded-full shadow"
         : "bg-indigo-400 hover:bg-indigo-300 text-slate-950 text-[11px] font-extrabold px-2.5 py-1.5 rounded-full shadow";
 
-    // Mirror preview untuk kamera depan agar pembeli mudah melihat posisinya sendiri
     videoEl.style.transform = isFront ? "scaleX(-1)" : "none";
 }
 
@@ -881,11 +882,15 @@ function hideFullscreenFeedback() {
 }
 
 async function startAiVisionCamera(preferredFacingMode = null) {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        showToast("Browser tidak mendukung akses kamera atau halaman tidak dibuka lewat HTTPS.", true);
+        return;
+    }
+
     if (preferredFacingMode) {
         aiCameraFacingMode = preferredFacingMode;
     }
 
-    // Hentikan stream sebelumnya jika sedang berpindah kamera depan <-> belakang
     if (aiFaceLoopTimer) {
         clearInterval(aiFaceLoopTimer);
         aiFaceLoopTimer = null;
@@ -915,15 +920,21 @@ async function startAiVisionCamera(preferredFacingMode = null) {
     try {
         try {
             aiVideoStream = await navigator.mediaDevices.getUserMedia({
-                video: { facingMode: aiCameraFacingMode, width: { ideal: 1280 }, height: { ideal: 720 } },
+                video: { facingMode: { exact: aiCameraFacingMode }, width: { ideal: 1280 }, height: { ideal: 720 } },
                 audio: false
             });
         } catch (_) {
-            // Fallback untuk perangkat dengan 1 kamera (mis. webcam laptop)
-            aiVideoStream = await navigator.mediaDevices.getUserMedia({
-                video: true,
-                audio: false
-            });
+            try {
+                aiVideoStream = await navigator.mediaDevices.getUserMedia({
+                    video: { facingMode: aiCameraFacingMode, width: { ideal: 1280 }, height: { ideal: 720 } },
+                    audio: false
+                });
+            } catch (__) {
+                aiVideoStream = await navigator.mediaDevices.getUserMedia({
+                    video: true,
+                    audio: false
+                });
+            }
         }
         videoEl.srcObject = aiVideoStream;
 
@@ -945,7 +956,6 @@ async function startAiVisionCamera(preferredFacingMode = null) {
                 return;
             }
 
-            // Reset otomatis begitu jeda selesai agar pembeli berikutnya langsung siap dilayani
             if (wasInCooldown) {
                 wasInCooldown = false;
                 lastStableMatchedId = null;
@@ -1053,7 +1063,6 @@ async function snapAndDetectOneFrameAiVision(isAutoTriggered = false) {
     );
 
     try {
-        // 1. Pastikan wajah teridentifikasi dari frame saat ini
         if (faceModelsLoaded) {
             const detection = await faceapi
                 .detectSingleFace(videoEl, new faceapi.SsdMobilenetv1Options({ minConfidence: 0.5 }))
@@ -1068,7 +1077,6 @@ async function snapAndDetectOneFrameAiVision(isAutoTriggered = false) {
             }
         }
 
-        // 2. Tangkap gambar resolusi tinggi (800px) dalam orientasi asli (tidak terbalik) untuk OCR merek
         const canvas = document.createElement("canvas");
         const scale = Math.min(1, 800 / videoEl.videoWidth);
         canvas.width = Math.round(videoEl.videoWidth * scale);
@@ -1077,7 +1085,6 @@ async function snapAndDetectOneFrameAiVision(isAutoTriggered = false) {
         ctx.drawImage(videoEl, 0, 0, canvas.width, canvas.height);
         const base64Image = canvas.toDataURL("image/jpeg", 0.85).split(",")[1];
 
-        // 3. Cek API Key Gemini Vision
         if (!appSettings.gemini_api_key) {
             const msg = "Gemini API Key belum diisi di Pengaturan -> AI Vision.";
             statusEl.textContent = msg;
@@ -1192,13 +1199,11 @@ Jika tidak ada barang dari katalog yang terlihat, kembalikan {"items": []}.`;
             .map((i) => `${i.quantity} ${i.unitType === "stick" ? "Stick" : "Bungkus"} ${i.product.name}`)
             .join(", ");
 
-        // JIKA AUTO-SIMPAN AKTIF & SYARAT TERPENUHI -> LANGSUNG SIMPAN TANPA KLIK!
         if (isAutoTriggered && scannedEmployee && estimasiPoin >= 1) {
             await processCashierTransaction(true, ringkasanStruk, nominalBelanja, estimasiPoin);
             return;
         }
 
-        // JIKA MANUAL ATAU TOTAL BELUM MENCAPAI 1 POIN -> TAMPILKAN RINGKASAN + TOMBOL SIMPAN DI LAYAR PENUH
         const buyerText = scannedEmployee
             ? `Pembeli: <span class="text-emerald-300">${scannedEmployee.full_name}</span>`
             : `<span class="text-amber-300">Wajah pembeli belum terdaftar</span>`;
@@ -1542,7 +1547,6 @@ async function processCashierTransaction(fromFullscreen = false, customSummary =
         return;
     }
 
-    // Perbarui cache saldo poin di daftar wajah lokal
     employeesWithFaces = employeesWithFaces.map((e) =>
         e.id === scannedEmployee.id ? { ...e, points: newPoints } : e
     );
@@ -1833,53 +1837,58 @@ async function handleSaveAiSettings() {
 // 10. EVENT LISTENERS & ROUTING KETAT PERAN
 // =========================================================
 document.addEventListener("DOMContentLoaded", () => {
+    const on = (id, event, handler) => {
+        const el = document.getElementById(id);
+        if (el) el.addEventListener(event, handler);
+    };
+
     // Tab Login / Daftar Karyawan
-    document.getElementById("tab-emp-login").addEventListener("click", () => {
+    on("tab-emp-login", "click", () => {
         document.getElementById("section-emp-login").classList.remove("hidden");
         document.getElementById("section-emp-register").classList.add("hidden");
         document.getElementById("tab-emp-login").className = "py-3 text-blue-700 border-b-2 border-blue-700";
         document.getElementById("tab-emp-register").className = "py-3 text-slate-500";
     });
-    document.getElementById("tab-emp-register").addEventListener("click", () => {
+    on("tab-emp-register", "click", () => {
         document.getElementById("section-emp-register").classList.remove("hidden");
         document.getElementById("section-emp-login").classList.add("hidden");
         document.getElementById("tab-emp-register").className = "py-3 text-blue-700 border-b-2 border-blue-700";
         document.getElementById("tab-emp-login").className = "py-3 text-slate-500";
     });
 
-    document.getElementById("btn-emp-login").addEventListener("click", handleEmployeeLogin);
-    document.getElementById("btn-emp-register").addEventListener("click", handleEmployeeRegister);
-    document.getElementById("btn-open-face-enroll").addEventListener("click", () => openFaceEnrollmentModal(currentEmployee));
-    document.getElementById("btn-cancel-face-enroll").addEventListener("click", closeFaceEnrollmentModal);
-    document.getElementById("btn-capture-face-enroll").addEventListener("click", captureAndSaveFaceEnrollment);
+    on("btn-emp-login", "click", handleEmployeeLogin);
+    on("btn-emp-register", "click", handleEmployeeRegister);
+    on("btn-open-face-enroll", "click", () => openFaceEnrollmentModal(currentEmployee));
+    on("btn-cancel-face-enroll", "click", closeFaceEnrollmentModal);
+    on("btn-capture-face-enroll", "click", captureAndSaveFaceEnrollment);
 
-    document.getElementById("btn-refresh-points").addEventListener("click", refreshEmployeePoints);
-    document.getElementById("btn-open-redeem").addEventListener("click", openRedeemScreen);
-    document.getElementById("btn-open-history").addEventListener("click", openHistoryScreen);
-    document.getElementById("btn-emp-logout").addEventListener("click", () => {
+    on("btn-refresh-points", "click", refreshEmployeePoints);
+    on("btn-open-redeem", "click", openRedeemScreen);
+    on("btn-open-history", "click", openHistoryScreen);
+    on("btn-emp-logout", "click", () => {
         saveEmployeeSession(null);
         showView("view-emp-auth");
     });
 
-    document.getElementById("btn-open-cashier-from-auth").addEventListener("click", openCashierEntry);
+    on("btn-open-cashier-from-auth", "click", openCashierEntry);
 
     // Redeem
-    document.getElementById("btn-back-from-redeem").addEventListener("click", renderEmployeeCard);
-    document.getElementById("btn-cancel-redeem").addEventListener("click", () => {
+    on("btn-back-from-redeem", "click", renderEmployeeCard);
+    on("btn-cancel-redeem", "click", () => {
         document.getElementById("modal-redeem-confirm").classList.add("hidden");
     });
-    document.getElementById("btn-confirm-redeem").addEventListener("click", executeRedeem);
+    on("btn-confirm-redeem", "click", executeRedeem);
 
     // History & Recap
-    document.getElementById("btn-back-from-history").addEventListener("click", renderEmployeeCard);
-    document.getElementById("btn-refresh-history").addEventListener("click", openHistoryScreen);
-    document.getElementById("tab-hist-personal").addEventListener("click", () => {
+    on("btn-back-from-history", "click", renderEmployeeCard);
+    on("btn-refresh-history", "click", openHistoryScreen);
+    on("tab-hist-personal", "click", () => {
         document.getElementById("section-hist-personal").classList.remove("hidden");
         document.getElementById("section-hist-warung").classList.add("hidden");
         document.getElementById("tab-hist-personal").className = "py-3 text-blue-700 border-b-2 border-blue-700";
         document.getElementById("tab-hist-warung").className = "py-3 text-slate-500";
     });
-    document.getElementById("tab-hist-warung").addEventListener("click", () => {
+    on("tab-hist-warung", "click", () => {
         document.getElementById("section-hist-warung").classList.remove("hidden");
         document.getElementById("section-hist-personal").classList.add("hidden");
         document.getElementById("tab-hist-warung").className = "py-3 text-blue-700 border-b-2 border-blue-700";
@@ -1887,39 +1896,39 @@ document.addEventListener("DOMContentLoaded", () => {
     });
 
     // Warung Login & Daftar
-    document.getElementById("btn-back-from-warung-login").addEventListener("click", () => {
+    on("btn-back-from-warung-login", "click", () => {
         window.history.replaceState({}, "", window.location.pathname);
         if (currentEmployee) renderEmployeeCard();
         else showView("view-emp-auth");
     });
-    document.getElementById("tab-warung-signin").addEventListener("click", () => {
+    on("tab-warung-signin", "click", () => {
         document.getElementById("section-warung-signin").classList.remove("hidden");
         document.getElementById("section-warung-signup").classList.add("hidden");
         document.getElementById("tab-warung-signin").className = "py-3 text-blue-700 border-b-2 border-blue-700";
         document.getElementById("tab-warung-signup").className = "py-3 text-slate-500";
     });
-    document.getElementById("tab-warung-signup").addEventListener("click", () => {
+    on("tab-warung-signup", "click", () => {
         document.getElementById("section-warung-signup").classList.remove("hidden");
         document.getElementById("section-warung-signin").classList.add("hidden");
         document.getElementById("tab-warung-signup").className = "py-3 text-blue-700 border-b-2 border-blue-700";
         document.getElementById("tab-warung-signin").className = "py-3 text-slate-500";
     });
-    document.getElementById("zone-btn-pabrik").addEventListener("click", () => {
+    on("zone-btn-pabrik", "click", () => {
         regWarungZone = "Area Pabrik";
         document.getElementById("zone-btn-pabrik").className =
             "flex-1 py-2.5 px-3 rounded-xl text-xs font-bold border-2 border-blue-700 bg-blue-50 text-blue-800";
         document.getElementById("zone-btn-kost").className =
             "flex-1 py-2.5 px-3 rounded-xl text-xs font-bold border border-slate-300 bg-white text-slate-600";
     });
-    document.getElementById("zone-btn-kost").addEventListener("click", () => {
+    on("zone-btn-kost", "click", () => {
         regWarungZone = "Area Kost";
         document.getElementById("zone-btn-kost").className =
             "flex-1 py-2.5 px-3 rounded-xl text-xs font-bold border-2 border-blue-700 bg-blue-50 text-blue-800";
         document.getElementById("zone-btn-pabrik").className =
             "flex-1 py-2.5 px-3 rounded-xl text-xs font-bold border border-slate-300 bg-white text-slate-600";
     });
-    document.getElementById("btn-warung-login").addEventListener("click", handleWarungLogin);
-    document.getElementById("btn-warung-register").addEventListener("click", handleWarungRegister);
+    on("btn-warung-login", "click", handleWarungLogin);
+    on("btn-warung-register", "click", handleWarungRegister);
 
     // Kasir AI Vision Dual-Cam & POS
     const exitCashierToLogin = () => {
@@ -1929,40 +1938,40 @@ document.addEventListener("DOMContentLoaded", () => {
         document.getElementById("cashier-emp-query").value = "";
         openWarungLoginScreen();
     };
-    document.getElementById("btn-warung-logout").addEventListener("click", exitCashierToLogin);
-    document.getElementById("btn-warung-logout-header").addEventListener("click", exitCashierToLogin);
-    document.getElementById("btn-open-pos-settings").addEventListener("click", openPosSettingsScreen);
+    on("btn-warung-logout", "click", exitCashierToLogin);
+    on("btn-warung-logout-header", "click", exitCashierToLogin);
+    on("btn-open-pos-settings", "click", openPosSettingsScreen);
 
-    document.getElementById("btn-start-ai-cam-front").addEventListener("click", () => startAiVisionCamera("user"));
-    document.getElementById("btn-start-ai-cam-back").addEventListener("click", () => startAiVisionCamera("environment"));
-    document.getElementById("btn-switch-ai-cam").addEventListener("click", switchAiCameraFacingMode);
-    document.getElementById("btn-stop-ai-cam").addEventListener("click", stopAiVisionCamera);
-    document.getElementById("btn-toggle-auto-save").addEventListener("click", () => {
+    on("btn-start-ai-cam-front", "click", () => startAiVisionCamera("user"));
+    on("btn-start-ai-cam-back", "click", () => startAiVisionCamera("environment"));
+    on("btn-switch-ai-cam", "click", switchAiCameraFacingMode);
+    on("btn-stop-ai-cam", "click", stopAiVisionCamera);
+    on("btn-toggle-auto-save", "click", () => {
         autoSaveVisionEnabled = !autoSaveVisionEnabled;
         lastStableMatchedId = null;
         stableMatchStreak = 0;
         hideFullscreenFeedback();
         updateAutoSaveToggleUI();
     });
-    document.getElementById("btn-snap-ai-vision").addEventListener("click", () => snapAndDetectOneFrameAiVision(false));
+    on("btn-snap-ai-vision", "click", () => snapAndDetectOneFrameAiVision(false));
 
-    document.getElementById("btn-start-qr-scan").addEventListener("click", startQrScanner);
-    document.getElementById("btn-stop-qr-scan").addEventListener("click", stopQrScanner);
-    document.getElementById("btn-lookup-emp").addEventListener("click", () => {
+    on("btn-start-qr-scan", "click", startQrScanner);
+    on("btn-stop-qr-scan", "click", stopQrScanner);
+    on("btn-lookup-emp", "click", () => {
         lookupEmployeeInCashier(document.getElementById("cashier-emp-query").value);
     });
-    document.getElementById("btn-quick-enroll-face").addEventListener("click", () => {
+    on("btn-quick-enroll-face", "click", () => {
         if (scannedEmployee) openFaceEnrollmentModal(scannedEmployee);
     });
 
-    document.getElementById("cashier-product-search").addEventListener("input", renderCashierProductList);
-    document.getElementById("cashier-unit-select").addEventListener("change", updateAddButtonPreview);
-    document.getElementById("cashier-qty-input").addEventListener("input", updateAddButtonPreview);
-    document.getElementById("btn-add-to-cart").addEventListener("click", addSelectedProductToCart);
-    document.getElementById("btn-process-tx").addEventListener("click", () => processCashierTransaction(false));
+    on("cashier-product-search", "input", renderCashierProductList);
+    on("cashier-unit-select", "change", updateAddButtonPreview);
+    on("cashier-qty-input", "input", updateAddButtonPreview);
+    on("btn-add-to-cart", "click", addSelectedProductToCart);
+    on("btn-process-tx", "click", () => processCashierTransaction(false));
 
     // POS Settings (3 Tab: Barang, Nilai Poin, AI Vision)
-    document.getElementById("btn-back-from-pos-settings").addEventListener("click", openCashierScreen);
+    on("btn-back-from-pos-settings", "click", openCashierScreen);
     const setPosTab = (activeTab) => {
         ["products", "points", "ai"].forEach((t) => {
             document.getElementById(`section-pos-${t}`).classList.toggle("hidden", t !== activeTab);
@@ -1970,18 +1979,18 @@ document.addEventListener("DOMContentLoaded", () => {
                 t === activeTab ? "py-3 text-blue-700 border-b-2 border-blue-700" : "py-3 text-slate-500";
         });
     };
-    document.getElementById("tab-pos-products").addEventListener("click", () => setPosTab("products"));
-    document.getElementById("tab-pos-points").addEventListener("click", () => setPosTab("points"));
-    document.getElementById("tab-pos-ai").addEventListener("click", () => setPosTab("ai"));
+    on("tab-pos-products", "click", () => setPosTab("products"));
+    on("tab-pos-points", "click", () => setPosTab("points"));
+    on("tab-pos-ai", "click", () => setPosTab("ai"));
 
-    document.getElementById("btn-add-product").addEventListener("click", handleAddProduct);
-    document.getElementById("pos-prod-search").addEventListener("input", renderPosSettingsProducts);
-    document.getElementById("btn-cancel-edit-price").addEventListener("click", () => {
+    on("btn-add-product", "click", handleAddProduct);
+    on("pos-prod-search", "input", renderPosSettingsProducts);
+    on("btn-cancel-edit-price", "click", () => {
         document.getElementById("modal-edit-price").classList.add("hidden");
     });
-    document.getElementById("btn-save-edit-price").addEventListener("click", handleSaveEditedPrice);
+    on("btn-save-edit-price", "click", handleSaveEditedPrice);
 
-    document.getElementById("new-point-rule-input").addEventListener("input", (e) => {
+    on("new-point-rule-input", "input", (e) => {
         const val = parseInt(e.target.value, 10) || 0;
         const pts = val > 0 ? Math.floor(30000 / val) : 0;
         document.getElementById("point-rule-sim-text").textContent =
@@ -1989,8 +1998,8 @@ document.addEventListener("DOMContentLoaded", () => {
                 ? `Simulasi: Belanja Rp 30.000 → Dapat +${pts} Poin`
                 : `Aturan aktif saat ini: Rp ${formatRupiah(appSettings.rupiah_per_point)} = 1 Poin`;
     });
-    document.getElementById("btn-add-point-rule").addEventListener("click", handleAddPointRule);
-    document.getElementById("btn-save-ai-settings").addEventListener("click", handleSaveAiSettings);
+    on("btn-add-point-rule", "click", handleAddPointRule);
+    on("btn-save-ai-settings", "click", handleSaveAiSettings);
 
     // Routing ketat berdasarkan URL
     const urlParams = new URLSearchParams(window.location.search);
