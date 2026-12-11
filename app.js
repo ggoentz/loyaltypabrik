@@ -1,5 +1,5 @@
 // =========================================================
-// 1. KONFIGURASI SUPABASE & ENGINE AI VISION (V3.2 DUAL-CAM)
+// 1. KONFIGURASI SUPABASE & ENGINE AI VISION (V3.3 UNMIRRORED)
 // =========================================================
 const SUPABASE_URL = "https://zoencdqkequznfxxemea.supabase.co";
 const SUPABASE_ANON_KEY = "sb_publishable_MAcRhFIHjcDVyV18IjXdAw_da8wLt5b";
@@ -46,8 +46,9 @@ let aiFaceLoopTimer = null;
 let enrollVideoStream = null;
 let enrollTargetEmployee = null;
 
-// Mode Kamera ("user" = Depan/Selfie, "environment" = Belakang) & Auto-Simpan
+// Mode Kamera ("user" = Depan/Selfie, "environment" = Belakang), Cermin (default OFF), & Auto-Simpan
 let aiCameraFacingMode = "user";
+let isMirrorPreview = false;
 let autoSaveVisionEnabled = true;
 let isProcessingAiFrame = false;
 let lastStableMatchedId = null;
@@ -842,15 +843,24 @@ function findBestMatchingEmployee(queryDescriptor) {
 
 function updateCameraModeUI() {
     const switchBtn = document.getElementById("btn-switch-ai-cam");
+    const mirrorBtn = document.getElementById("btn-toggle-mirror");
     const videoEl = document.getElementById("ai-vision-video");
     const isFront = aiCameraFacingMode === "user";
 
     switchBtn.textContent = isFront ? "Kamera: Depan" : "Kamera: Belakang";
     switchBtn.className = isFront
-        ? "bg-sky-400 hover:bg-sky-300 text-slate-950 text-[11px] font-extrabold px-2.5 py-1.5 rounded-full shadow"
-        : "bg-indigo-400 hover:bg-indigo-300 text-slate-950 text-[11px] font-extrabold px-2.5 py-1.5 rounded-full shadow";
+        ? "bg-sky-400 hover:bg-sky-300 text-slate-950 text-[10px] font-extrabold px-2 py-1 rounded-full shadow"
+        : "bg-indigo-400 hover:bg-indigo-300 text-slate-950 text-[10px] font-extrabold px-2 py-1 rounded-full shadow";
 
-    videoEl.style.transform = isFront ? "scaleX(-1)" : "none";
+    if (mirrorBtn) {
+        mirrorBtn.textContent = isMirrorPreview ? "Cermin: ON" : "Cermin: OFF";
+        mirrorBtn.className = isMirrorPreview
+            ? "bg-amber-400 text-slate-950 text-[10px] font-extrabold px-2 py-1 rounded-full shadow"
+            : "bg-slate-700 text-slate-200 text-[10px] font-bold px-2 py-1 rounded-full";
+    }
+
+    // Default OFF (scaleX(1)) agar tulisan merek rokok & barang tidak terbalik
+    videoEl.style.transform = isMirrorPreview ? "scaleX(-1)" : "none";
 }
 
 function updateAutoSaveToggleUI() {
@@ -858,14 +868,14 @@ function updateAutoSaveToggleUI() {
     const statusEl = document.getElementById("ai-vision-status");
     if (autoSaveVisionEnabled) {
         btn.textContent = "Auto: ON";
-        btn.className = "bg-emerald-600 text-white text-[11px] font-bold px-2.5 py-1.5 rounded-full shadow";
+        btn.className = "bg-emerald-600 text-white text-[10px] font-bold px-2 py-1 rounded-full shadow";
         statusEl.textContent =
-            "Auto-Simpan aktif: Hadapkan wajah & barang ke kamera untuk simpan otomatis, lalu ganti pembeli berikutnya.";
+            "Auto-Simpan aktif: Hadapkan wajah & merek barang ke kamera untuk simpan otomatis, lalu ganti pembeli berikutnya.";
     } else {
         btn.textContent = "Auto: OFF";
-        btn.className = "bg-slate-700 text-slate-200 text-[11px] font-bold px-2.5 py-1.5 rounded-full";
+        btn.className = "bg-slate-700 text-slate-200 text-[10px] font-bold px-2 py-1 rounded-full";
         statusEl.textContent =
-            "Mode Manual: Posisikan wajah & barang di kotak lalu tekan JEPRET & DETEKSI AI SEKARANG.";
+            "Mode Manual: Posisikan wajah & merek barang di kotak lalu tekan JEPRET & DETEKSI AI SEKARANG.";
     }
 }
 
@@ -915,7 +925,7 @@ async function startAiVisionCamera(preferredFacingMode = null) {
 
     wrapper.classList.remove("hidden");
     liveBadge.textContent = "Membuka kamera...";
-    liveBadge.className = "bg-amber-500 text-slate-950 text-[11px] font-extrabold px-2.5 py-1.5 rounded-full truncate";
+    liveBadge.className = "bg-amber-500 text-slate-950 text-[10px] font-extrabold px-2 py-1 rounded-full truncate max-w-[125px]";
 
     try {
         try {
@@ -952,7 +962,7 @@ async function startAiVisionCamera(preferredFacingMode = null) {
                 wasInCooldown = true;
                 const sisaDetik = Math.ceil((cooldownUntilTimestamp - now) / 1000);
                 liveBadge.textContent = `Jeda antrean: ${sisaDetik} dtk`;
-                liveBadge.className = "bg-blue-600 text-white text-[11px] font-extrabold px-2.5 py-1.5 rounded-full truncate";
+                liveBadge.className = "bg-blue-600 text-white text-[10px] font-extrabold px-2 py-1 rounded-full truncate max-w-[125px]";
                 return;
             }
 
@@ -963,9 +973,9 @@ async function startAiVisionCamera(preferredFacingMode = null) {
                 setIdentifiedBuyer(null);
                 hideFullscreenFeedback();
                 liveBadge.textContent = `Siap (${employeesWithFaces.length} wajah)`;
-                liveBadge.className = "bg-amber-500 text-slate-950 text-[11px] font-extrabold px-2.5 py-1.5 rounded-full truncate";
+                liveBadge.className = "bg-amber-500 text-slate-950 text-[10px] font-extrabold px-2 py-1 rounded-full truncate max-w-[125px]";
                 document.getElementById("ai-vision-status").textContent = autoSaveVisionEnabled
-                    ? "Siap! Pembeli berikutnya silakan hadapkan wajah & barang ke kamera."
+                    ? "Siap! Pembeli berikutnya silakan hadapkan wajah & merek barang ke kamera."
                     : "Mode Manual: Tekan JEPRET & DETEKSI AI SEKARANG.";
             }
 
@@ -979,7 +989,7 @@ async function startAiVisionCamera(preferredFacingMode = null) {
                     const matched = findBestMatchingEmployee(detection.descriptor);
                     if (matched) {
                         liveBadge.textContent = `Wajah: ${matched.full_name}`;
-                        liveBadge.className = "bg-emerald-500 text-slate-950 text-[11px] font-extrabold px-2.5 py-1.5 rounded-full truncate";
+                        liveBadge.className = "bg-emerald-500 text-slate-950 text-[10px] font-extrabold px-2 py-1 rounded-full truncate max-w-[125px]";
                         if (!scannedEmployee || scannedEmployee.id !== matched.id) {
                             setIdentifiedBuyer(matched, "Wajah Otomatis");
                         }
@@ -995,7 +1005,7 @@ async function startAiVisionCamera(preferredFacingMode = null) {
                             if (stableMatchStreak === 1) {
                                 showFullscreenFeedback(
                                     `<p class="text-xs font-bold text-emerald-300">Halo, ${matched.full_name}!</p>
-                                     <p class="text-[11px] text-slate-300">Tahan posisi wajah & barang di kotak 1 detik untuk catat poin...</p>`,
+                                     <p class="text-[11px] text-slate-300">Tahan posisi wajah & merek barang 1 detik untuk catat poin...</p>`,
                                     "border-emerald-400"
                                 );
                             } else if (stableMatchStreak >= 2) {
@@ -1007,7 +1017,7 @@ async function startAiVisionCamera(preferredFacingMode = null) {
                         lastStableMatchedId = null;
                         stableMatchStreak = 0;
                         liveBadge.textContent = "Wajah belum terdaftar";
-                        liveBadge.className = "bg-amber-500 text-slate-950 text-[11px] font-extrabold px-2.5 py-1.5 rounded-full truncate";
+                        liveBadge.className = "bg-amber-500 text-slate-950 text-[10px] font-extrabold px-2 py-1 rounded-full truncate max-w-[125px]";
                     }
                 } else {
                     lastStableMatchedId = null;
@@ -1055,10 +1065,10 @@ async function snapAndDetectOneFrameAiVision(isAutoTriggered = false) {
     isProcessingAiFrame = true;
     snapBtn.disabled = true;
     snapBtn.textContent = "MEMPROSES AI VISION...";
-    statusEl.textContent = "Memotret wajah pembeli & membaca barang di area hijau...";
+    statusEl.textContent = "Memotret wajah pembeli & membaca merek barang...";
     showFullscreenFeedback(
         `<p class="text-xs font-bold text-sky-300">Memproses 1-Frame AI Vision...</p>
-         <p class="text-[11px] text-slate-300">Mencocokkan wajah karyawan & menghitung barang belanjaan.</p>`,
+         <p class="text-[11px] text-slate-300">Mencocokkan wajah karyawan & membaca merek kemasan.</p>`,
         "border-sky-400"
     );
 
@@ -1082,6 +1092,12 @@ async function snapAndDetectOneFrameAiVision(isAutoTriggered = false) {
         canvas.width = Math.round(videoEl.videoWidth * scale);
         canvas.height = Math.round(videoEl.videoHeight * scale);
         const ctx = canvas.getContext("2d");
+
+        // Sesuaikan orientasi canvas dengan layar agar teks kemasan selalu terbaca normal oleh AI
+        if (isMirrorPreview) {
+            ctx.translate(canvas.width, 0);
+            ctx.scale(-1, 1);
+        }
         ctx.drawImage(videoEl, 0, 0, canvas.width, canvas.height);
         const base64Image = canvas.toDataURL("image/jpeg", 0.85).split(",")[1];
 
@@ -1101,7 +1117,8 @@ async function snapAndDetectOneFrameAiVision(isAutoTriggered = false) {
         }));
 
         const promptText = `Kamu adalah sistem kasir AI Vision untuk warung di Indonesia.
-Analisis foto meja kasir / pembeli selfie ini dan identifikasi SEMUA barang belanjaan yang terlihat di area meja/tangan pembeli.
+Analisis foto meja kasir / pembeli selfie ini dan identifikasi SEMUA barang belanjaan (terutama bungkus rokok, batang rokok, minuman, makanan ringan) yang terlihat di tangan pembeli atau meja kasir.
+Perhatikan logo, warna kemasan, dan teks merek secara teliti (meskipun posisi kemasan miring atau terbalik).
 Cocokkan HANYA dengan daftar katalog resmi berikut:
 ${JSON.stringify(catalogSummary)}
 
@@ -1161,10 +1178,10 @@ Jika tidak ada barang dari katalog yang terlihat, kembalikan {"items": []}.`;
 
         if (detectedList.length === 0) {
             const buyerLabel = scannedEmployee ? `Wajah: ${scannedEmployee.full_name}. ` : "";
-            statusEl.textContent = `${buyerLabel}Barang belum terbaca jelas. Arahkan barang ke kotak hijau lalu coba lagi.`;
+            statusEl.textContent = `${buyerLabel}Barang belum terbaca jelas. Arahkan depan bungkus rokok/barang ke kotak hijau.`;
             showFullscreenFeedback(
-                `<p class="text-xs font-bold text-amber-300">${buyerLabel}Barang belum terdeteksi di frame</p>
-                 <p class="text-[11px] text-slate-300">Pegang/letakkan barang di dalam kotak hijau dengan kemasan menghadap kamera.</p>`,
+                `<p class="text-xs font-bold text-amber-300">${buyerLabel}Merek barang belum terbaca di frame</p>
+                 <p class="text-[11px] text-slate-300">Hadapkan bagian depan kemasan (merek) ke dalam kotak hijau kamera.</p>`,
                 "border-amber-400"
             );
             cooldownUntilTimestamp = Date.now() + 3000;
@@ -1945,6 +1962,10 @@ document.addEventListener("DOMContentLoaded", () => {
     on("btn-start-ai-cam-front", "click", () => startAiVisionCamera("user"));
     on("btn-start-ai-cam-back", "click", () => startAiVisionCamera("environment"));
     on("btn-switch-ai-cam", "click", switchAiCameraFacingMode);
+    on("btn-toggle-mirror", "click", () => {
+        isMirrorPreview = !isMirrorPreview;
+        updateCameraModeUI();
+    });
     on("btn-stop-ai-cam", "click", stopAiVisionCamera);
     on("btn-toggle-auto-save", "click", () => {
         autoSaveVisionEnabled = !autoSaveVisionEnabled;
