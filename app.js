@@ -1809,4 +1809,143 @@ document.addEventListener("DOMContentLoaded", () => {
     document.getElementById("btn-cancel-redeem").addEventListener("click", () => {
         document.getElementById("modal-redeem-confirm").classList.add("hidden");
     });
-    document.getElementById("
+    document.getElementById("btn-confirm-redeem").addEventListener("click", executeRedeem);
+
+    // History & Recap
+    document.getElementById("btn-back-from-history").addEventListener("click", renderEmployeeCard);
+    document.getElementById("btn-refresh-history").addEventListener("click", openHistoryScreen);
+    document.getElementById("tab-hist-personal").addEventListener("click", () => {
+        document.getElementById("section-hist-personal").classList.remove("hidden");
+        document.getElementById("section-hist-warung").classList.add("hidden");
+        document.getElementById("tab-hist-personal").className = "py-3 text-blue-700 border-b-2 border-blue-700";
+        document.getElementById("tab-hist-warung").className = "py-3 text-slate-500";
+    });
+    document.getElementById("tab-hist-warung").addEventListener("click", () => {
+        document.getElementById("section-hist-warung").classList.remove("hidden");
+        document.getElementById("section-hist-personal").classList.add("hidden");
+        document.getElementById("tab-hist-warung").className = "py-3 text-blue-700 border-b-2 border-blue-700";
+        document.getElementById("tab-hist-personal").className = "py-3 text-slate-500";
+    });
+
+    // Warung Login & Daftar
+    document.getElementById("btn-back-from-warung-login").addEventListener("click", () => {
+        window.history.replaceState({}, "", window.location.pathname);
+        if (currentEmployee) renderEmployeeCard();
+        else showView("view-emp-auth");
+    });
+    document.getElementById("tab-warung-signin").addEventListener("click", () => {
+        document.getElementById("section-warung-signin").classList.remove("hidden");
+        document.getElementById("section-warung-signup").classList.add("hidden");
+        document.getElementById("tab-warung-signin").className = "py-3 text-blue-700 border-b-2 border-blue-700";
+        document.getElementById("tab-warung-signup").className = "py-3 text-slate-500";
+    });
+    document.getElementById("tab-warung-signup").addEventListener("click", () => {
+        document.getElementById("section-warung-signup").classList.remove("hidden");
+        document.getElementById("section-warung-signin").classList.add("hidden");
+        document.getElementById("tab-warung-signup").className = "py-3 text-blue-700 border-b-2 border-blue-700";
+        document.getElementById("tab-warung-signin").className = "py-3 text-slate-500";
+    });
+    document.getElementById("zone-btn-pabrik").addEventListener("click", () => {
+        regWarungZone = "Area Pabrik";
+        document.getElementById("zone-btn-pabrik").className =
+            "flex-1 py-2.5 px-3 rounded-xl text-xs font-bold border-2 border-blue-700 bg-blue-50 text-blue-800";
+        document.getElementById("zone-btn-kost").className =
+            "flex-1 py-2.5 px-3 rounded-xl text-xs font-bold border border-slate-300 bg-white text-slate-600";
+    });
+    document.getElementById("zone-btn-kost").addEventListener("click", () => {
+        regWarungZone = "Area Kost";
+        document.getElementById("zone-btn-kost").className =
+            "flex-1 py-2.5 px-3 rounded-xl text-xs font-bold border-2 border-blue-700 bg-blue-50 text-blue-800";
+        document.getElementById("zone-btn-pabrik").className =
+            "flex-1 py-2.5 px-3 rounded-xl text-xs font-bold border border-slate-300 bg-white text-slate-600";
+    });
+    document.getElementById("btn-warung-login").addEventListener("click", handleWarungLogin);
+    document.getElementById("btn-warung-register").addEventListener("click", handleWarungRegister);
+
+    // Kasir AI Vision Full Screen & POS
+    const exitCashierToLogin = () => {
+        saveWarungSession(null);
+        setIdentifiedBuyer(null);
+        cartItems = [];
+        document.getElementById("cashier-emp-query").value = "";
+        openWarungLoginScreen();
+    };
+    document.getElementById("btn-warung-logout").addEventListener("click", exitCashierToLogin);
+    document.getElementById("btn-warung-logout-header").addEventListener("click", exitCashierToLogin);
+    document.getElementById("btn-open-pos-settings").addEventListener("click", openPosSettingsScreen);
+
+    document.getElementById("btn-start-ai-cam").addEventListener("click", startAiVisionCamera);
+    document.getElementById("btn-stop-ai-cam").addEventListener("click", stopAiVisionCamera);
+    document.getElementById("btn-toggle-auto-save").addEventListener("click", () => {
+        autoSaveVisionEnabled = !autoSaveVisionEnabled;
+        lastStableMatchedId = null;
+        stableMatchStreak = 0;
+        hideFullscreenFeedback();
+        updateAutoSaveToggleUI();
+    });
+    document.getElementById("btn-snap-ai-vision").addEventListener("click", () => snapAndDetectOneFrameAiVision(false));
+
+    document.getElementById("btn-start-qr-scan").addEventListener("click", startQrScanner);
+    document.getElementById("btn-stop-qr-scan").addEventListener("click", stopQrScanner);
+    document.getElementById("btn-lookup-emp").addEventListener("click", () => {
+        lookupEmployeeInCashier(document.getElementById("cashier-emp-query").value);
+    });
+    document.getElementById("btn-quick-enroll-face").addEventListener("click", () => {
+        if (scannedEmployee) openFaceEnrollmentModal(scannedEmployee);
+    });
+
+    document.getElementById("cashier-product-search").addEventListener("input", renderCashierProductList);
+    document.getElementById("cashier-unit-select").addEventListener("change", updateAddButtonPreview);
+    document.getElementById("cashier-qty-input").addEventListener("input", updateAddButtonPreview);
+    document.getElementById("btn-add-to-cart").addEventListener("click", addSelectedProductToCart);
+    document.getElementById("btn-process-tx").addEventListener("click", () => processCashierTransaction(false));
+
+    // POS Settings (3 Tab: Barang, Nilai Poin, AI Vision)
+    document.getElementById("btn-back-from-pos-settings").addEventListener("click", openCashierScreen);
+    const setPosTab = (activeTab) => {
+        ["products", "points", "ai"].forEach((t) => {
+            document.getElementById(`section-pos-${t}`).classList.toggle("hidden", t !== activeTab);
+            document.getElementById(`tab-pos-${t}`).className =
+                t === activeTab ? "py-3 text-blue-700 border-b-2 border-blue-700" : "py-3 text-slate-500";
+        });
+    };
+    document.getElementById("tab-pos-products").addEventListener("click", () => setPosTab("products"));
+    document.getElementById("tab-pos-points").addEventListener("click", () => setPosTab("points"));
+    document.getElementById("tab-pos-ai").addEventListener("click", () => setPosTab("ai"));
+
+    document.getElementById("btn-add-product").addEventListener("click", handleAddProduct);
+    document.getElementById("pos-prod-search").addEventListener("input", renderPosSettingsProducts);
+    document.getElementById("btn-cancel-edit-price").addEventListener("click", () => {
+        document.getElementById("modal-edit-price").classList.add("hidden");
+    });
+    document.getElementById("btn-save-edit-price").addEventListener("click", handleSaveEditedPrice);
+
+    document.getElementById("new-point-rule-input").addEventListener("input", (e) => {
+        const val = parseInt(e.target.value, 10) || 0;
+        const pts = val > 0 ? Math.floor(30000 / val) : 0;
+        document.getElementById("point-rule-sim-text").textContent =
+            val > 0
+                ? `Simulasi: Belanja Rp 30.000 → Dapat +${pts} Poin`
+                : `Aturan aktif saat ini: Rp ${formatRupiah(appSettings.rupiah_per_point)} = 1 Poin`;
+    });
+    document.getElementById("btn-add-point-rule").addEventListener("click", handleAddPointRule);
+    document.getElementById("btn-save-ai-settings").addEventListener("click", handleSaveAiSettings);
+
+    // Routing ketat berdasarkan URL
+    const urlParams = new URLSearchParams(window.location.search);
+    const modeParam = urlParams.get("mode");
+
+    if (modeParam === "kasir") {
+        if (currentWarung) {
+            openCashierScreen();
+        } else {
+            openWarungLoginScreen();
+        }
+    } else {
+        if (currentEmployee) {
+            renderEmployeeCard();
+        } else {
+            showView("view-emp-auth");
+        }
+    }
+});
