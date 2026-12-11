@@ -6,7 +6,7 @@
     <meta name="theme-color" content="#1e3a8a">
     <meta name="mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-capable" content="yes">
-    <title>LoyaltyPabrik - Sistem Poin & Kasir Warung</title>
+    <title>LoyaltyPabrik - AI Vision Kasir & Kartu Poin</title>
 
     <!-- Tailwind CSS -->
     <script src="https://cdn.tailwindcss.com"></script>
@@ -14,8 +14,10 @@
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
     <!-- QR Code Generator -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
-    <!-- HTML5 QR Code Camera Scanner -->
+    <!-- HTML5 QR Code Camera Scanner (Backup) -->
     <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+    <!-- Face Recognition Engine (Client-Side) -->
+    <script src="https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.13/dist/face-api.js"></script>
 
     <style>
         .custom-scroll::-webkit-scrollbar {
@@ -48,7 +50,7 @@
         <div id="view-emp-auth" class="flex-1 flex flex-col">
             <header class="bg-blue-900 text-white px-5 py-4 shadow">
                 <h1 class="text-lg font-bold">LoyaltyPabrik</h1>
-                <p class="text-xs text-blue-200">Kartu Poin Digital Karyawan & Mitra Warung</p>
+                <p class="text-xs text-blue-200">Kartu Poin Digital & AI Vision Kasir Warung</p>
             </header>
 
             <div class="grid grid-cols-2 border-b border-slate-200 bg-slate-50 text-sm font-semibold">
@@ -59,7 +61,7 @@
             <div class="p-5 space-y-5 flex-1">
                 <div id="section-emp-login" class="space-y-4">
                     <div class="bg-blue-50 border border-blue-100 rounded-xl p-4 text-sm text-blue-900">
-                        Masukkan nomor HP yang sudah terdaftar untuk membuka Kartu QR & saldo poin Anda.
+                        Masukkan nomor HP yang sudah terdaftar untuk membuka Kartu QR, rekam wajah, & cek saldo poin Anda.
                     </div>
                     <div>
                         <label class="block text-xs font-semibold text-slate-600 mb-1">Nomor HP Karyawan</label>
@@ -102,12 +104,14 @@
         </div>
 
         <!-- ========================================================= -->
-        <!-- VIEW 2: KARTU QR POIN KARYAWAN (KHUSUS KARYAWAN)          -->
+        <!-- VIEW 2: KARTU QR & WAJAH KARYAWAN (KHUSUS KARYAWAN)       -->
         <!-- ========================================================= -->
         <div id="view-emp-card" class="flex-1 flex flex-col hidden">
             <header class="bg-white border-b border-slate-200 px-5 py-4 flex justify-between items-center">
-                <h1 class="text-lg font-bold text-slate-800">Kartu QR Poin Karyawan</h1>
-                <span class="text-xs bg-blue-100 text-blue-800 font-semibold px-2.5 py-1 rounded-full">Member Aktif</span>
+                <h1 class="text-lg font-bold text-slate-800">Kartu Poin Karyawan</h1>
+                <span id="emp-face-status-badge" class="text-xs bg-amber-100 text-amber-800 font-semibold px-2.5 py-1 rounded-full">
+                    Wajah Belum Direkam
+                </span>
             </header>
 
             <div class="p-5 space-y-4 flex-1 overflow-y-auto">
@@ -129,6 +133,11 @@
                 </div>
 
                 <div class="space-y-2.5">
+                    <button id="btn-open-face-enroll"
+                        class="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-3 rounded-full text-sm shadow">
+                        REKAM / PERBARUI WAJAH (BAYAR KILAT)
+                    </button>
+
                     <button id="btn-refresh-points"
                         class="w-full bg-blue-800 hover:bg-blue-900 text-white font-bold py-3 rounded-full text-sm shadow">
                         REFRESH SALDO POIN
@@ -325,18 +334,19 @@
         </div>
 
         <!-- ========================================================= -->
-        <!-- VIEW 6: MODE KASIR WARUNG (KHUSUS OPERASIONAL KASIR)      -->
+        <!-- VIEW 6: MODE KASIR WARUNG (AI VISION 1-FRAME + POS)       -->
         <!-- ========================================================= -->
         <div id="view-cashier" class="flex-1 flex flex-col hidden">
             <header class="bg-white border-b border-slate-200 px-5 py-4 flex justify-between items-center">
-                <h1 class="text-lg font-bold text-slate-800">Mode Kasir Warung</h1>
+                <h1 class="text-lg font-bold text-slate-800">Kasir AI Vision</h1>
                 <button id="btn-warung-logout-header"
                     class="text-xs font-bold bg-red-50 text-red-700 border border-red-200 px-3 py-1.5 rounded-full">
                     Keluar Kasir
                 </button>
             </header>
 
-            <div class="p-5 space-y-4 flex-1 overflow-y-auto pb-32">
+            <div class="p-5 space-y-4 flex-1 overflow-y-auto pb-36">
+                <!-- Info Mitra Warung -->
                 <div class="bg-blue-100 rounded-2xl p-4 space-y-3">
                     <div class="flex justify-between items-center">
                         <div>
@@ -351,67 +361,129 @@
                     </div>
                     <button id="btn-open-pos-settings"
                         class="w-full bg-indigo-200/80 hover:bg-indigo-200 text-indigo-950 font-bold py-2.5 rounded-full text-xs">
-                        ATUR DAFTAR BARANG & NILAI POIN
+                        ATUR BARANG (BUNGKUS/STICK), NILAI POIN & AI VISION
                     </button>
                 </div>
 
-                <div class="bg-slate-50 border border-slate-200 rounded-2xl p-4 space-y-3">
-                    <h3 class="font-bold text-sm text-blue-900">1. Identifikasi Pembeli (Karyawan)</h3>
+                <!-- BLOK UTAMA: KAMERA AI VISION 1-FRAME (WAJAH + BARANG) -->
+                <div class="bg-slate-900 text-white rounded-2xl p-4 space-y-3 shadow-md">
+                    <div class="flex justify-between items-center">
+                        <div>
+                            <h3 class="font-bold text-sm text-emerald-400">1-Frame AI Vision (Wajah + Barang)</h3>
+                            <p class="text-[11px] text-slate-300">Sorot wajah pembeli & barang di meja dalam 1 layar</p>
+                        </div>
+                        <button id="btn-start-ai-cam"
+                            class="bg-emerald-500 hover:bg-emerald-600 text-slate-950 font-bold text-xs px-3.5 py-2 rounded-full">
+                            NYALAKAN KAMERA AI
+                        </button>
+                    </div>
 
-                    <button id="btn-start-qr-scan"
-                        class="w-full bg-blue-800 hover:bg-blue-900 text-white font-bold py-3 rounded-full text-xs shadow">
-                        SCAN QR KARTU KARYAWAN
-                    </button>
+                    <div id="ai-cam-wrapper" class="hidden space-y-2.5">
+                        <div class="relative rounded-xl overflow-hidden bg-black border border-slate-700">
+                            <video id="ai-vision-video" autoplay playsinline muted class="w-full h-64 object-cover"></video>
+                            <!-- Panduan Framing Wajah & Area Barang -->
+                            <div class="absolute inset-0 pointer-events-none flex flex-col justify-between p-2">
+                                <div class="flex justify-between items-center">
+                                    <span id="ai-face-live-badge" class="bg-black/75 text-amber-300 text-[11px] font-bold px-2.5 py-1 rounded-full">
+                                        Mencari wajah pembeli...
+                                    </span>
+                                    <button type="button" id="btn-stop-ai-cam"
+                                        class="pointer-events-auto bg-red-600 text-white text-[10px] font-bold px-2.5 py-1 rounded-full">
+                                        Matikan
+                                    </button>
+                                </div>
+                                <div class="border-2 border-dashed border-emerald-400/70 rounded-lg h-24 flex items-end justify-center pb-1">
+                                    <span class="bg-black/60 text-emerald-300 text-[10px] px-2 py-0.5 rounded">
+                                        Area Taruh Barang (Bungkus / Stick)
+                                    </span>
+                                </div>
+                            </div>
+                        </div>
+
+                        <button id="btn-snap-ai-vision"
+                            class="w-full bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold py-3.5 rounded-full text-xs shadow-lg">
+                            JEPRET & DETEKSI AI (WAJAH + BARANG)
+                        </button>
+
+                        <p id="ai-vision-status" class="text-[11px] text-center text-slate-300">
+                            Siap mendeteksi wajah & produk dalam 1 jepretan.
+                        </p>
+                    </div>
+                </div>
+
+                <!-- IDENTIFIKASI PEMBELI (HASIL WAJAH / MANUAL CADANGAN) -->
+                <div class="bg-slate-50 border border-slate-200 rounded-2xl p-4 space-y-3">
+                    <div class="flex justify-between items-center">
+                        <h3 class="font-bold text-sm text-blue-900">Pembeli Teridentifikasi</h3>
+                        <button id="btn-start-qr-scan"
+                            class="text-[11px] font-bold text-blue-700 underline">
+                            Scan QR Cadangan
+                        </button>
+                    </div>
 
                     <div id="qr-reader-wrapper" class="hidden space-y-2 bg-black p-2 rounded-xl">
                         <div id="qr-reader" class="w-full rounded-lg overflow-hidden"></div>
                         <button id="btn-stop-qr-scan"
                             class="w-full bg-red-600 text-white text-xs font-bold py-2 rounded-lg">
-                            TUTUP KAMERA SCANNER
+                            TUTUP SCANNER QR
                         </button>
                     </div>
 
-                    <input id="cashier-emp-query" type="text" placeholder="Atau ketik No. HP / Paste ID QR"
-                        class="w-full border border-slate-300 bg-white rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:border-blue-600">
-
-                    <button id="btn-lookup-emp"
-                        class="w-full border border-slate-400 bg-white hover:bg-slate-100 text-slate-800 font-bold py-2.5 rounded-full text-xs">
-                        CEK DATA KARYAWAN
-                    </button>
-
-                    <div id="cashier-emp-result" class="hidden bg-indigo-100 rounded-xl p-3 text-indigo-950 text-xs space-y-0.5">
-                        <p id="cashier-emp-name" class="font-bold text-sm">-</p>
+                    <div id="cashier-emp-result" class="hidden bg-emerald-50 border border-emerald-200 rounded-xl p-3 text-emerald-950 text-xs space-y-1">
+                        <div class="flex justify-between items-center">
+                            <p id="cashier-emp-name" class="font-bold text-sm">-</p>
+                            <span id="cashier-emp-match-method" class="text-[10px] bg-emerald-600 text-white font-bold px-2 py-0.5 rounded-full">
+                                Wajah Cocok
+                            </span>
+                        </div>
                         <p>No. HP: <span id="cashier-emp-phone">-</span></p>
                         <p class="font-semibold">Saldo Saat Ini: <span id="cashier-emp-points">0</span> Poin</p>
                     </div>
-                </div>
 
-                <div class="bg-slate-50 border border-slate-200 rounded-2xl p-4 space-y-3">
-                    <h3 class="font-bold text-sm text-blue-900">2. Pilih Barang Belanja (Barang × Jumlah)</h3>
-
-                    <input id="cashier-product-search" type="text" placeholder="Cari Nama Barang di Katalog..."
-                        class="w-full border border-slate-300 bg-white rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:border-blue-600">
-
-                    <div id="cashier-product-list"
-                        class="space-y-1.5 max-h-48 overflow-y-auto custom-scroll pr-2"></div>
-
-                    <div class="flex gap-2 items-center pt-1">
-                        <div class="w-24">
-                            <input id="cashier-qty-input" type="number" min="1" value="1"
-                                class="w-full border border-slate-300 bg-white rounded-xl px-3 py-2.5 text-sm text-center font-bold focus:outline-none focus:border-blue-600">
-                        </div>
-                        <button id="btn-add-to-cart"
-                            class="flex-1 bg-blue-800 hover:bg-blue-900 text-white font-bold py-2.5 px-3 rounded-full text-xs shadow">
-                            + TAMBAH KE BELANJAAN
+                    <div class="flex gap-2">
+                        <input id="cashier-emp-query" type="text" placeholder="Input manual No. HP / ID QR"
+                            class="flex-1 border border-slate-300 bg-white rounded-xl px-3 py-2 text-xs focus:outline-none focus:border-blue-600">
+                        <button id="btn-lookup-emp"
+                            class="border border-slate-400 bg-white hover:bg-slate-100 text-slate-800 font-bold px-3.5 py-2 rounded-xl text-xs">
+                            Cek
                         </button>
                     </div>
 
-                    <div id="cashier-cart-section" class="hidden pt-2 border-t border-slate-200 space-y-2">
+                    <button id="btn-quick-enroll-face" class="hidden w-full border border-emerald-600 text-emerald-700 font-bold py-2 rounded-full text-xs">
+                        + REKAM WAJAH PEMBELI INI KE DATABASE
+                    </button>
+                </div>
+
+                <!-- KERANJANG & KOREKSI CEPAT (BUNGKUS / STICK) -->
+                <div class="bg-slate-50 border border-slate-200 rounded-2xl p-4 space-y-3">
+                    <h3 class="font-bold text-sm text-blue-900">Rincian Barang (Hasil AI / Tambah Cepat)</h3>
+
+                    <div id="cashier-cart-section" class="hidden space-y-2 pb-2 border-b border-slate-200">
                         <p class="font-bold text-xs text-slate-800">
-                            Rincian Struk Belanja (<span id="cashier-cart-count">0</span> item):
+                            Struk Belanja (<span id="cashier-cart-count">0</span> baris):
                         </p>
                         <div id="cashier-cart-list"
-                            class="space-y-1.5 max-h-44 overflow-y-auto custom-scroll pr-2"></div>
+                            class="space-y-1.5 max-h-52 overflow-y-auto custom-scroll pr-1"></div>
+                    </div>
+
+                    <input id="cashier-product-search" type="text" placeholder="Cari & tambah manual dari katalog..."
+                        class="w-full border border-slate-300 bg-white rounded-xl px-3.5 py-2 text-xs focus:outline-none focus:border-blue-600">
+
+                    <div id="cashier-product-list"
+                        class="space-y-1.5 max-h-40 overflow-y-auto custom-scroll pr-1"></div>
+
+                    <div class="flex gap-2 items-center pt-1">
+                        <select id="cashier-unit-select"
+                            class="border border-slate-300 bg-white rounded-xl px-2.5 py-2.5 text-xs font-bold text-slate-800">
+                            <option value="bungkus">Bungkus</option>
+                            <option value="stick">Stick</option>
+                        </select>
+                        <input id="cashier-qty-input" type="number" min="1" value="1"
+                            class="w-16 border border-slate-300 bg-white rounded-xl px-2 py-2.5 text-xs text-center font-bold">
+                        <button id="btn-add-to-cart"
+                            class="flex-1 bg-blue-800 hover:bg-blue-900 text-white font-bold py-2.5 px-3 rounded-full text-xs shadow">
+                            + TAMBAH
+                        </button>
                     </div>
 
                     <p id="cashier-rule-info" class="text-[11px] text-slate-500">
@@ -420,6 +492,7 @@
                 </div>
             </div>
 
+            <!-- Bar Checkout Tetap di Bawah -->
             <div class="fixed bottom-0 w-full max-w-md bg-white border-t border-slate-200 px-5 py-3 shadow-lg space-y-2">
                 <div class="flex justify-between items-center text-sm font-bold">
                     <span>Total: <span id="cashier-total-amount">Rp 0</span></span>
@@ -433,27 +506,33 @@
         </div>
 
         <!-- ========================================================= -->
-        <!-- VIEW 7: PENGATURAN DAFTAR BARANG & NILAI POIN             -->
+        <!-- VIEW 7: PENGATURAN BARANG, NILAI POIN & AI VISION         -->
         <!-- ========================================================= -->
         <div id="view-pos-settings" class="flex-1 flex flex-col hidden">
             <header class="bg-white border-b border-slate-200 px-5 py-4 flex justify-between items-center">
-                <h1 class="text-lg font-bold text-slate-800">Atur Barang & Nilai Poin</h1>
+                <h1 class="text-lg font-bold text-slate-800">Pengaturan Kasir & AI</h1>
                 <button id="btn-back-from-pos-settings" class="text-sm font-bold text-blue-700">Selesai</button>
             </header>
 
-            <div class="grid grid-cols-2 border-b border-slate-200 bg-slate-50 text-xs font-bold">
-                <button id="tab-pos-products" class="py-3 text-blue-700 border-b-2 border-blue-700">Daftar Barang</button>
+            <div class="grid grid-cols-3 border-b border-slate-200 bg-slate-50 text-xs font-bold">
+                <button id="tab-pos-products" class="py-3 text-blue-700 border-b-2 border-blue-700">Barang</button>
                 <button id="tab-pos-points" class="py-3 text-slate-500">Nilai Poin</button>
+                <button id="tab-pos-ai" class="py-3 text-slate-500">AI Vision</button>
             </div>
 
             <div class="p-5 flex-1 overflow-y-auto">
+                <!-- TAB 1: BARANG (HARGA BUNGKUS & HARGA STICK) -->
                 <div id="section-pos-products" class="space-y-4">
                     <div class="bg-slate-50 border border-slate-200 rounded-2xl p-4 space-y-2.5">
-                        <p class="font-bold text-xs text-blue-900">Tambah Barang Baru</p>
-                        <input id="new-prod-name" type="text" placeholder="Nama Barang (Contoh: Soto Ayam)"
+                        <p class="font-bold text-xs text-blue-900">Tambah Barang Baru (Satuan Bungkus & Stick)</p>
+                        <input id="new-prod-name" type="text" placeholder="Nama Barang (Contoh: Surya 16 / Es Teh)"
                             class="w-full border border-slate-300 bg-white rounded-xl px-3.5 py-2.5 text-sm">
-                        <input id="new-prod-price" type="number" placeholder="Harga Satuan (Rp)"
-                            class="w-full border border-slate-300 bg-white rounded-xl px-3.5 py-2.5 text-sm">
+                        <div class="grid grid-cols-2 gap-2">
+                            <input id="new-prod-price-bungkus" type="number" placeholder="Harga Bungkus (Rp)"
+                                class="w-full border border-slate-300 bg-white rounded-xl px-3 py-2.5 text-xs">
+                            <input id="new-prod-price-stick" type="number" placeholder="Harga Stick (0 jika tdk ada)"
+                                class="w-full border border-slate-300 bg-white rounded-xl px-3 py-2.5 text-xs">
+                        </div>
                         <button id="btn-add-product"
                             class="w-full bg-blue-800 hover:bg-blue-900 text-white font-bold py-2.5 rounded-full text-xs">
                             + SIMPAN BARANG KE KATALOG
@@ -468,6 +547,7 @@
                         class="space-y-2 max-h-72 overflow-y-auto custom-scroll pr-2 pb-4"></div>
                 </div>
 
+                <!-- TAB 2: NILAI POIN -->
                 <div id="section-pos-points" class="space-y-4 hidden">
                     <div class="bg-slate-50 border border-slate-200 rounded-2xl p-4 space-y-2.5">
                         <p class="font-bold text-xs text-blue-900">Tambah Opsi Nilai Poin Baru</p>
@@ -485,6 +565,52 @@
                     <p class="font-bold text-sm text-slate-800">Daftar Nilai Poin Tersimpan</p>
                     <div id="pos-point-rule-list"
                         class="space-y-2 max-h-72 overflow-y-auto custom-scroll pr-2 pb-4"></div>
+                </div>
+
+                <!-- TAB 3: KONFIGURASI GEMINI AI VISION -->
+                <div id="section-pos-ai" class="space-y-4 hidden">
+                    <div class="bg-slate-50 border border-slate-200 rounded-2xl p-4 space-y-3">
+                        <p class="font-bold text-sm text-blue-900">Konfigurasi Deteksi Barang AI Vision</p>
+                        <p class="text-xs text-slate-600">
+                            Pengenalan wajah berjalan otomatis tanpa API Key. Untuk mengenali produk (bungkus/stick) dari kamera, masukkan Gemini API Key dari Google AI Studio:
+                        </p>
+                        <div>
+                            <label class="block text-xs font-semibold text-slate-600 mb-1">Gemini API Key</label>
+                            <input id="ai-gemini-key-input" type="password" placeholder="AIzaSy..."
+                                class="w-full border border-slate-300 bg-white rounded-xl px-3.5 py-2.5 text-xs">
+                        </div>
+                        <div>
+                            <label class="block text-xs font-semibold text-slate-600 mb-1">Model Vision</label>
+                            <input id="ai-gemini-model-input" type="text" value="gemini-2.5-flash"
+                                class="w-full border border-slate-300 bg-white rounded-xl px-3.5 py-2.5 text-xs">
+                        </div>
+                        <button id="btn-save-ai-settings"
+                            class="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-3 rounded-full text-xs shadow">
+                            SIMPAN PENGATURAN AI VISION
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- ========================================================= -->
+        <!-- MODAL REKAM WAJAH KARYAWAN                                -->
+        <!-- ========================================================= -->
+        <div id="modal-face-enroll" class="hidden fixed inset-0 bg-black/70 z-50 flex items-center justify-center p-5">
+            <div class="bg-white rounded-2xl p-5 w-full max-w-sm space-y-3 shadow-xl">
+                <h3 id="face-enroll-title" class="font-bold text-base text-slate-900">Rekam Wajah Karyawan</h3>
+                <p class="text-xs text-slate-600">Hadapkan wajah lurus ke kamera dengan cahaya cukup, lalu tekan Simpan Wajah.</p>
+                <div class="rounded-xl overflow-hidden bg-black">
+                    <video id="face-enroll-video" autoplay playsinline muted class="w-full h-56 object-cover"></video>
+                </div>
+                <p id="face-enroll-status" class="text-xs font-semibold text-center text-blue-700">
+                    Menyiapkan kamera & model wajah...
+                </p>
+                <div class="flex justify-end gap-2 pt-1">
+                    <button id="btn-cancel-face-enroll" class="px-4 py-2 text-xs font-semibold text-slate-600">Batal</button>
+                    <button id="btn-capture-face-enroll" class="px-4 py-2.5 text-xs font-bold bg-emerald-600 text-white rounded-xl">
+                        Simpan Wajah
+                    </button>
                 </div>
             </div>
         </div>
@@ -504,14 +630,22 @@
         </div>
 
         <!-- ========================================================= -->
-        <!-- MODAL UBAH HARGA BARANG                                   -->
+        <!-- MODAL UBAH HARGA BARANG (BUNGKUS & STICK)                 -->
         <!-- ========================================================= -->
         <div id="modal-edit-price" class="hidden fixed inset-0 bg-black/50 z-40 flex items-center justify-center p-5">
-            <div class="bg-white rounded-2xl p-5 w-full max-w-sm space-y-4 shadow-xl">
+            <div class="bg-white rounded-2xl p-5 w-full max-w-sm space-y-3 shadow-xl">
                 <h3 id="modal-edit-prod-title" class="font-bold text-base text-slate-900">Ubah Harga Barang</h3>
-                <input id="modal-edit-prod-price" type="number" placeholder="Harga Satuan Baru (Rp)"
-                    class="w-full border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm">
-                <div class="flex justify-end gap-2">
+                <div>
+                    <label class="block text-xs font-semibold text-slate-600 mb-1">Harga Satuan Bungkus (Rp)</label>
+                    <input id="modal-edit-prod-bungkus" type="number"
+                        class="w-full border border-slate-300 rounded-xl px-3.5 py-2 text-sm">
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-600 mb-1">Harga Satuan Stick / Batang (Rp, 0 jika tidak ada)</label>
+                    <input id="modal-edit-prod-stick" type="number"
+                        class="w-full border border-slate-300 rounded-xl px-3.5 py-2 text-sm">
+                </div>
+                <div class="flex justify-end gap-2 pt-1">
                     <button id="btn-cancel-edit-price" class="px-4 py-2 text-sm font-semibold text-slate-600">Batal</button>
                     <button id="btn-save-edit-price" class="px-4 py-2 text-sm font-bold bg-blue-800 text-white rounded-xl">Simpan</button>
                 </div>
@@ -520,7 +654,7 @@
 
     </div>
 
-    <!-- Menghubungkan ke Logika Aplikasi -->
+    <!-- Menghubungkan ke Logika Aplikasi V3 -->
     <script src="app.js"></script>
 </body>
 </html>
