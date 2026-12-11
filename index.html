@@ -42,7 +42,7 @@
     <div class="w-full max-w-md bg-white min-h-screen shadow-lg flex flex-col relative">
 
         <!-- Notifikasi Toast Mengambang -->
-        <div id="toast-container" class="fixed top-4 left-1/2 -translate-x-1/2 z-50 w-11/12 max-w-sm space-y-2 pointer-events-none"></div>
+        <div id="toast-container" class="fixed top-4 left-1/2 -translate-x-1/2 z-[60] w-11/12 max-w-sm space-y-2 pointer-events-none"></div>
 
         <!-- ========================================================= -->
         <!-- VIEW 1: GERBANG AWAL (REGISTRASI & LOGIN KARYAWAN)        -->
@@ -365,50 +365,18 @@
                     </button>
                 </div>
 
-                <!-- BLOK UTAMA: KAMERA AI VISION 1-FRAME (WAJAH + BARANG) -->
+                <!-- TOMBOL PEMBUKA KAMERA FULL SCREEN AI VISION -->
                 <div class="bg-slate-900 text-white rounded-2xl p-4 space-y-3 shadow-md">
-                    <div class="flex justify-between items-center">
-                        <div>
-                            <h3 class="font-bold text-sm text-emerald-400">1-Frame AI Vision (Wajah + Barang)</h3>
-                            <p class="text-[11px] text-slate-300">Sorot wajah pembeli & barang di meja dalam 1 layar</p>
-                        </div>
-                        <button id="btn-start-ai-cam"
-                            class="bg-emerald-500 hover:bg-emerald-600 text-slate-950 font-bold text-xs px-3.5 py-2 rounded-full">
-                            NYALAKAN KAMERA AI
-                        </button>
-                    </div>
-
-                    <div id="ai-cam-wrapper" class="hidden space-y-2.5">
-                        <div class="relative rounded-xl overflow-hidden bg-black border border-slate-700">
-                            <video id="ai-vision-video" autoplay playsinline muted class="w-full h-64 object-cover"></video>
-                            <!-- Panduan Framing Wajah & Area Barang -->
-                            <div class="absolute inset-0 pointer-events-none flex flex-col justify-between p-2">
-                                <div class="flex justify-between items-center">
-                                    <span id="ai-face-live-badge" class="bg-black/75 text-amber-300 text-[11px] font-bold px-2.5 py-1 rounded-full">
-                                        Mencari wajah pembeli...
-                                    </span>
-                                    <button type="button" id="btn-stop-ai-cam"
-                                        class="pointer-events-auto bg-red-600 text-white text-[10px] font-bold px-2.5 py-1 rounded-full">
-                                        Matikan
-                                    </button>
-                                </div>
-                                <div class="border-2 border-dashed border-emerald-400/70 rounded-lg h-24 flex items-end justify-center pb-1">
-                                    <span class="bg-black/60 text-emerald-300 text-[10px] px-2 py-0.5 rounded">
-                                        Area Taruh Barang (Bungkus / Stick)
-                                    </span>
-                                </div>
-                            </div>
-                        </div>
-
-                        <button id="btn-snap-ai-vision"
-                            class="w-full bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold py-3.5 rounded-full text-xs shadow-lg">
-                            JEPRET & DETEKSI AI (WAJAH + BARANG)
-                        </button>
-
-                        <p id="ai-vision-status" class="text-[11px] text-center text-slate-300">
-                            Siap mendeteksi wajah & produk dalam 1 jepretan.
+                    <div>
+                        <h3 class="font-bold text-sm text-emerald-400">1-Frame AI Vision (Layar Penuh)</h3>
+                        <p class="text-[11px] text-slate-300">
+                            Sorot wajah pembeli & barang dalam layar penuh. Mendukung deteksi otomatis tanpa klik maupun tombol manual.
                         </p>
                     </div>
+                    <button id="btn-start-ai-cam"
+                        class="w-full bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold py-3.5 rounded-full text-xs shadow-lg">
+                        BUKA KAMERA FULL SCREEN (WAJAH + BARANG)
+                    </button>
                 </div>
 
                 <!-- IDENTIFIKASI PEMBELI (HASIL WAJAH / MANUAL CADANGAN) -->
@@ -506,6 +474,99 @@
         </div>
 
         <!-- ========================================================= -->
+        <!-- OVERLAY FULL SCREEN: KAMERA AI VISION (WAJAH + BARANG)    -->
+        <!-- ========================================================= -->
+        <div id="ai-cam-wrapper" class="hidden fixed inset-0 z-50 bg-black flex flex-col">
+            <!-- Header Full Screen -->
+            <div class="bg-slate-950/90 px-4 py-3 flex justify-between items-center gap-2 border-b border-slate-800">
+                <span id="ai-face-live-badge" class="bg-amber-500 text-slate-950 text-xs font-extrabold px-3 py-1.5 rounded-full truncate">
+                    Mencari wajah pembeli...
+                </span>
+                <div class="flex items-center gap-2 shrink-0">
+                    <button type="button" id="btn-toggle-auto-save"
+                        class="bg-emerald-600 text-white text-[11px] font-bold px-3 py-1.5 rounded-full shadow">
+                        Auto-Simpan: ON
+                    </button>
+                    <button type="button" id="btn-stop-ai-cam"
+                        class="bg-red-600 hover:bg-red-700 text-white text-xs font-bold px-3 py-1.5 rounded-full">
+                        Tutup
+                    </button>
+                </div>
+            </div>
+
+            <!-- Area Video Layar Penuh -->
+            <div class="relative flex-1 bg-black overflow-hidden">
+                <video id="ai-vision-video" autoplay playsinline muted class="w-full h-full object-cover"></video>
+
+                <!-- Panduan Framing Layar Penuh -->
+                <div class="absolute inset-0 pointer-events-none flex flex-col justify-between p-4">
+                    <!-- Kotak Fokus Wajah Atas -->
+                    <div class="mx-auto w-56 h-44 border-2 border-dashed border-sky-400/70 rounded-3xl flex items-start justify-center pt-1.5">
+                        <span class="bg-black/65 text-sky-300 text-[11px] font-semibold px-2.5 py-0.5 rounded-full">
+                            Posisi Wajah Karyawan
+                        </span>
+                    </div>
+
+                    <!-- Panel Hasil / Status Langsung di Layar Kamera -->
+                    <div id="ai-fullscreen-feedback" class="hidden pointer-events-auto mx-auto w-full max-w-md bg-slate-900/95 border border-emerald-400 text-white rounded-2xl p-4 shadow-2xl space-y-2">
+                        <!-- Diisi otomatis oleh JS saat deteksi / simpan berhasil -->
+                    </div>
+
+                    <!-- Kotak Fokus Barang Bawah -->
+                    <div class="w-full h-44 border-2 border-dashed border-emerald-400/80 rounded-2xl flex items-end justify-center pb-2">
+                        <span class="bg-black/70 text-emerald-300 text-xs font-bold px-3 py-1 rounded-full">
+                            Area Taruh Barang (Bungkus / Stick)
+                        </span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Footer Kontrol Tombol Besar -->
+            <div class="bg-slate-950/95 px-4 py-3.5 border-t border-slate-800 space-y-2">
+                <p id="ai-vision-status" class="text-xs text-center text-slate-200 font-medium">
+                    Auto-Simpan aktif: Hadapkan wajah terdaftar ke kamera untuk simpan otomatis, atau tekan tombol di bawah.
+                </p>
+                <button id="btn-snap-ai-vision"
+                    class="w-full max-w-md mx-auto block bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold py-4 rounded-full text-sm shadow-lg">
+                    JEPRET & DETEKSI AI SEKARANG
+                </button>
+            </div>
+        </div>
+
+        <!-- ========================================================= -->
+        <!-- OVERLAY FULL SCREEN: REKAM WAJAH KARYAWAN                 -->
+        <!-- ========================================================= -->
+        <div id="modal-face-enroll" class="hidden fixed inset-0 z-50 bg-black flex flex-col">
+            <div class="bg-slate-950/90 px-4 py-3 flex justify-between items-center border-b border-slate-800">
+                <h3 id="face-enroll-title" class="font-bold text-sm text-white">Rekam Wajah Karyawan</h3>
+                <button id="btn-cancel-face-enroll" class="bg-slate-800 text-white px-3.5 py-1.5 rounded-full text-xs font-bold">
+                    Batal
+                </button>
+            </div>
+
+            <div class="relative flex-1 bg-black overflow-hidden">
+                <video id="face-enroll-video" autoplay playsinline muted class="w-full h-full object-cover"></video>
+                <div class="absolute inset-0 pointer-events-none flex items-center justify-center p-6">
+                    <div class="w-64 h-80 border-2 border-dashed border-emerald-400 rounded-full flex items-end justify-center pb-3">
+                        <span class="bg-black/70 text-emerald-300 text-xs font-semibold px-3 py-1 rounded-full">
+                            Posisikan Wajah di Tengah Lingkaran
+                        </span>
+                    </div>
+                </div>
+            </div>
+
+            <div class="bg-slate-950/95 px-4 py-4 border-t border-slate-800 space-y-2.5">
+                <p id="face-enroll-status" class="text-xs font-semibold text-center text-emerald-300">
+                    Menyiapkan kamera & model wajah...
+                </p>
+                <button id="btn-capture-face-enroll"
+                    class="w-full max-w-md mx-auto block py-4 text-sm font-extrabold bg-emerald-500 hover:bg-emerald-400 text-slate-950 rounded-full shadow-lg">
+                    AMBIL & SIMPAN WAJAH KARYAWAN
+                </button>
+            </div>
+        </div>
+
+        <!-- ========================================================= -->
         <!-- VIEW 7: PENGATURAN BARANG, NILAI POIN & AI VISION         -->
         <!-- ========================================================= -->
         <div id="view-pos-settings" class="flex-1 flex flex-col hidden">
@@ -581,7 +642,7 @@
                         </div>
                         <div>
                             <label class="block text-xs font-semibold text-slate-600 mb-1">Model Vision</label>
-                            <input id="ai-gemini-model-input" type="text" value="gemini-2.5-flash"
+                            <input id="ai-gemini-model-input" type="text" value="gemini-3.5-flash-lite"
                                 class="w-full border border-slate-300 bg-white rounded-xl px-3.5 py-2.5 text-xs">
                         </div>
                         <button id="btn-save-ai-settings"
@@ -589,28 +650,6 @@
                             SIMPAN PENGATURAN AI VISION
                         </button>
                     </div>
-                </div>
-            </div>
-        </div>
-
-        <!-- ========================================================= -->
-        <!-- MODAL REKAM WAJAH KARYAWAN                                -->
-        <!-- ========================================================= -->
-        <div id="modal-face-enroll" class="hidden fixed inset-0 bg-black/70 z-50 flex items-center justify-center p-5">
-            <div class="bg-white rounded-2xl p-5 w-full max-w-sm space-y-3 shadow-xl">
-                <h3 id="face-enroll-title" class="font-bold text-base text-slate-900">Rekam Wajah Karyawan</h3>
-                <p class="text-xs text-slate-600">Hadapkan wajah lurus ke kamera dengan cahaya cukup, lalu tekan Simpan Wajah.</p>
-                <div class="rounded-xl overflow-hidden bg-black">
-                    <video id="face-enroll-video" autoplay playsinline muted class="w-full h-56 object-cover"></video>
-                </div>
-                <p id="face-enroll-status" class="text-xs font-semibold text-center text-blue-700">
-                    Menyiapkan kamera & model wajah...
-                </p>
-                <div class="flex justify-end gap-2 pt-1">
-                    <button id="btn-cancel-face-enroll" class="px-4 py-2 text-xs font-semibold text-slate-600">Batal</button>
-                    <button id="btn-capture-face-enroll" class="px-4 py-2.5 text-xs font-bold bg-emerald-600 text-white rounded-xl">
-                        Simpan Wajah
-                    </button>
                 </div>
             </div>
         </div>
@@ -654,8 +693,7 @@
 
     </div>
 
-    <!-- Menghubungkan ke Logika Aplikasi V3 -->
-<!-- Menghubungkan ke Logika Aplikasi V3 -->
-    <script src="app.js?v=3"></script>
+    <!-- Menghubungkan ke Logika Aplikasi V3.1 -->
+    <script src="app.js?v=4"></script>
 </body>
 </html>
