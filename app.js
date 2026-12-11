@@ -1,5 +1,5 @@
 // =========================================================
-// 1. KONFIGURASI SUPABASE & ENGINE AI VISION
+// 1. KONFIGURASI SUPABASE & ENGINE AI VISION (V3.1 FULLSCREEN)
 // =========================================================
 const SUPABASE_URL = "https://zoencdqkequznfxxemea.supabase.co";
 const SUPABASE_ANON_KEY = "sb_publishable_MAcRhFIHjcDVyV18IjXdAw_da8wLt5b";
@@ -24,7 +24,7 @@ let appSettings = {
     max_amount_per_tx: 500000,
     max_tx_per_day: 3,
     gemini_api_key: "",
-    gemini_model: "gemini-2.5-flash"
+    gemini_model: "gemini-3.5-flash-lite"
 };
 let pointRules = [];
 let warungList = [];
@@ -45,6 +45,13 @@ let aiVideoStream = null;
 let aiFaceLoopTimer = null;
 let enrollVideoStream = null;
 let enrollTargetEmployee = null;
+
+// State Auto-Deteksi & Auto-Simpan Full Screen
+let autoSaveVisionEnabled = true;
+let isProcessingAiFrame = false;
+let lastStableMatchedId = null;
+let stableMatchStreak = 0;
+let cooldownUntilTimestamp = 0;
 
 const REWARD_CATALOG = [
     {
@@ -209,18 +216,19 @@ async function openFaceEnrollmentModal(empTarget) {
     if (!empTarget) return;
     enrollTargetEmployee = empTarget;
     document.getElementById("face-enroll-title").textContent = `Rekam Wajah: ${empTarget.full_name}`;
-    document.getElementById("face-enroll-status").textContent = "Menyiapkan kamera & model AI wajah...";
+    document.getElementById("face-enroll-status").textContent = "Menyiapkan kamera layar penuh & model AI wajah...";
     document.getElementById("modal-face-enroll").classList.remove("hidden");
 
     try {
         const videoEl = document.getElementById("face-enroll-video");
         enrollVideoStream = await navigator.mediaDevices.getUserMedia({
-            video: { facingMode: "user", width: { ideal: 640 } },
+            video: { facingMode: "user", width: { ideal: 1280 }, height: { ideal: 720 } },
             audio: false
         });
         videoEl.srcObject = enrollVideoStream;
         await ensureFaceModelsLoaded();
-        document.getElementById("face-enroll-status").textContent = "Kamera siap! Posisikan wajah di tengah lalu klik Simpan Wajah.";
+        document.getElementById("face-enroll-status").textContent =
+            "Kamera siap! Posisikan wajah di lingkaran hijau lalu tekan AMBIL & SIMPAN WAJAH KARYAWAN.";
     } catch (err) {
         document.getElementById("face-enroll-status").textContent = `Gagal membuka kamera: ${err.message}`;
     }
@@ -249,7 +257,7 @@ async function captureAndSaveFaceEnrollment() {
             .withFaceDescriptor();
 
         if (!detection) {
-            statusEl.textContent = "Wajah tidak terdeteksi jelas! Pastikan wajah terang menghadap kamera.";
+            statusEl.textContent = "Wajah tidak terdeteksi jelas! Pastikan wajah terang di dalam lingkaran.";
             return;
         }
 
@@ -742,7 +750,7 @@ async function handleWarungRegister() {
 }
 
 // =========================================================
-// 8. MODUL MODE KASIR WARUNG (AI VISION 1-FRAME + POS)
+// 8. MODUL MODE KASIR WARUNG (AI VISION FULL SCREEN + AUTO-SAVE)
 // =========================================================
 async function openCashierScreen() {
     if (!currentWarung) {
@@ -815,7 +823,7 @@ function setIdentifiedBuyer(emp, methodLabel = "Teridentifikasi") {
 function findBestMatchingEmployee(queryDescriptor) {
     if (!queryDescriptor || employeesWithFaces.length === 0) return null;
     let bestEmp = null;
-    let bestDist = 0.50; // Ambang akurasi wajah (semakin kecil semakin ketat)
+    let bestDist = 0.50;
 
     for (const emp of employeesWithFaces) {
         const stored = Float32Array.from(emp.face_descriptor);
@@ -828,13 +836,48 @@ function findBestMatchingEmployee(queryDescriptor) {
     return bestEmp;
 }
 
+function updateAutoSaveToggleUI() {
+    const btn = document.getElementById("btn-toggle-auto-save");
+    const statusEl = document.getElementById("ai-vision-status");
+    if (autoSaveVisionEnabled) {
+        btn.textContent = "Auto-Simpan: ON";
+        btn.className = "bg-emerald-600 text-white text-[11px] font-bold px-3 py-1.5 rounded-full shadow";
+        statusEl.textContent =
+            "Auto-Simpan aktif: Begitu wajah terdaftar terdeteksi stabil, sistem otomatis memotret & menyimpan poin.";
+    } else {
+        btn.textContent = "Auto-Simpan: OFF";
+        btn.className = "bg-slate-700 text-slate-200 text-[11px] font-bold px-3 py-1.5 rounded-full";
+        statusEl.textContent =
+            "Mode Manual: Posisikan wajah & barang di kotak lalu tekan JEPRET & DETEKSI AI SEKARANG.";
+    }
+}
+
+function showFullscreenFeedback(htmlContent, borderColorClass = "border-emerald-400") {
+    const box = document.getElementById("ai-fullscreen-feedback");
+    box.className = `pointer-events-auto mx-auto w-full max-w-md bg-slate-900/95 border-2 ${borderColorClass} text-white rounded-2xl p-4 shadow-2xl space-y-2`;
+    box.innerHTML = htmlContent;
+    box.classList.remove("hidden");
+}
+
+function hideFullscreenFeedback() {
+    const box = document.getElementById("ai-fullscreen-feedback");
+    if (box) box.classList.add("hidden");
+}
+
 async function startAiVisionCamera() {
     const wrapper = document.getElementById("ai-cam-wrapper");
     const videoEl = document.getElementById("ai-vision-video");
     const liveBadge = document.getElementById("ai-face-live-badge");
 
+    lastStableMatchedId = null;
+    stableMatchStreak = 0;
+    isProcessingAiFrame = false;
+    hideFullscreenFeedback();
+    updateAutoSaveToggleUI();
+
     wrapper.classList.remove("hidden");
     liveBadge.textContent = "Memuat model AI wajah...";
+    liveBadge.className = "bg-amber-500 text-slate-950 text-xs font-extrabold px-3 py-1.5 rounded-full truncate";
 
     try {
         aiVideoStream = await navigator.mediaDevices.getUserMedia({
@@ -847,11 +890,21 @@ async function startAiVisionCamera() {
         if (!ready) return;
 
         await loadRegisteredFaces();
-        liveBadge.textContent = `Aktif (${employeesWithFaces.length} wajah terdaftar)`;
+        liveBadge.textContent = `Siap (${employeesWithFaces.length} wajah terdaftar)`;
 
         if (aiFaceLoopTimer) clearInterval(aiFaceLoopTimer);
         aiFaceLoopTimer = setInterval(async () => {
-            if (!aiVideoStream || videoEl.paused || videoEl.ended) return;
+            if (!aiVideoStream || videoEl.paused || videoEl.ended || isProcessingAiFrame) return;
+
+            // Cek jeda antrean setelah auto-save agar pembeli yang sama tidak terhitung 2x
+            const now = Date.now();
+            if (now < cooldownUntilTimestamp) {
+                const sisaDetik = Math.ceil((cooldownUntilTimestamp - now) / 1000);
+                liveBadge.textContent = `Jeda antrean: ${sisaDetik} dtk...`;
+                liveBadge.className = "bg-blue-600 text-white text-xs font-extrabold px-3 py-1.5 rounded-full truncate";
+                return;
+            }
+
             try {
                 const detection = await faceapi
                     .detectSingleFace(videoEl, new faceapi.SsdMobilenetv1Options({ minConfidence: 0.55 }))
@@ -862,17 +915,42 @@ async function startAiVisionCamera() {
                     const matched = findBestMatchingEmployee(detection.descriptor);
                     if (matched) {
                         liveBadge.textContent = `Wajah: ${matched.full_name}`;
-                        liveBadge.className = "bg-emerald-600 text-white text-[11px] font-bold px-2.5 py-1 rounded-full";
+                        liveBadge.className = "bg-emerald-500 text-slate-950 text-xs font-extrabold px-3 py-1.5 rounded-full truncate";
                         if (!scannedEmployee || scannedEmployee.id !== matched.id) {
                             setIdentifiedBuyer(matched, "Wajah Otomatis");
                         }
+
+                        if (autoSaveVisionEnabled) {
+                            if (lastStableMatchedId === matched.id) {
+                                stableMatchStreak += 1;
+                            } else {
+                                lastStableMatchedId = matched.id;
+                                stableMatchStreak = 1;
+                            }
+
+                            if (stableMatchStreak === 1) {
+                                showFullscreenFeedback(
+                                    `<p class="text-xs font-bold text-emerald-300">Wajah Terdeteksi: ${matched.full_name}</p>
+                                     <p class="text-[11px] text-slate-300">Menahan posisi 1 detik sebelum memotret & menyimpan otomatis...</p>`,
+                                    "border-emerald-400"
+                                );
+                            } else if (stableMatchStreak >= 2) {
+                                stableMatchStreak = 0;
+                                snapAndDetectOneFrameAiVision(true);
+                            }
+                        }
                     } else {
-                        liveBadge.textContent = "Wajah terdeteksi (belum terdaftar)";
-                        liveBadge.className = "bg-amber-500 text-slate-950 text-[11px] font-bold px-2.5 py-1 rounded-full";
+                        lastStableMatchedId = null;
+                        stableMatchStreak = 0;
+                        liveBadge.textContent = "Wajah belum terdaftar";
+                        liveBadge.className = "bg-amber-500 text-slate-950 text-xs font-extrabold px-3 py-1.5 rounded-full truncate";
                     }
+                } else {
+                    lastStableMatchedId = null;
+                    stableMatchStreak = 0;
                 }
             } catch (_) {}
-        }, 1200);
+        }, 900);
     } catch (err) {
         wrapper.classList.add("hidden");
         showToast(`Kamera AI gagal dibuka: ${err.message}`, true);
@@ -888,26 +966,34 @@ function stopAiVisionCamera() {
         aiVideoStream.getTracks().forEach((t) => t.stop());
         aiVideoStream = null;
     }
+    isProcessingAiFrame = false;
     const wrapper = document.getElementById("ai-cam-wrapper");
     if (wrapper) wrapper.classList.add("hidden");
 }
 
-async function snapAndDetectOneFrameAiVision() {
+async function snapAndDetectOneFrameAiVision(isAutoTriggered = false) {
     const videoEl = document.getElementById("ai-vision-video");
     const statusEl = document.getElementById("ai-vision-status");
     const snapBtn = document.getElementById("btn-snap-ai-vision");
 
     if (!aiVideoStream || !videoEl.videoWidth) {
-        showToast("Nyalakan Kamera AI terlebih dahulu!", true);
+        showToast("Buka Kamera Full Screen terlebih dahulu!", true);
         return;
     }
+    if (isProcessingAiFrame) return;
 
+    isProcessingAiFrame = true;
     snapBtn.disabled = true;
-    snapBtn.textContent = "MENDETEKSI WAJAH & BARANG...";
-    statusEl.textContent = "Memproses 1 frame gambar dengan AI Vision...";
+    snapBtn.textContent = "MEMPROSES AI VISION...";
+    statusEl.textContent = "Memotret wajah pembeli & membaca barang di area hijau...";
+    showFullscreenFeedback(
+        `<p class="text-xs font-bold text-sky-300">Memproses 1-Frame AI Vision...</p>
+         <p class="text-[11px] text-slate-300">Mencocokkan wajah karyawan & menghitung barang belanjaan.</p>`,
+        "border-sky-400"
+    );
 
     try {
-        // 1. Deteksi ulang wajah pada frame yang sama
+        // 1. Pastikan wajah teridentifikasi dari frame saat ini
         if (faceModelsLoaded) {
             const detection = await faceapi
                 .detectSingleFace(videoEl, new faceapi.SsdMobilenetv1Options({ minConfidence: 0.5 }))
@@ -917,24 +1003,26 @@ async function snapAndDetectOneFrameAiVision() {
             if (detection) {
                 const matched = findBestMatchingEmployee(detection.descriptor);
                 if (matched) {
-                    setIdentifiedBuyer(matched, "AI Vision 1-Frame");
+                    setIdentifiedBuyer(matched, isAutoTriggered ? "Auto-Save 1-Frame" : "AI Vision 1-Frame");
                 }
             }
         }
 
-        // 2. Kompresi frame ke JPEG 640px agar cepat dikirim ke Gemini Vision
+        // 2. Tangkap gambar resolusi tinggi (800px) agar merek bungkus terbaca jelas
         const canvas = document.createElement("canvas");
-        const scale = Math.min(1, 640 / videoEl.videoWidth);
+        const scale = Math.min(1, 800 / videoEl.videoWidth);
         canvas.width = Math.round(videoEl.videoWidth * scale);
         canvas.height = Math.round(videoEl.videoHeight * scale);
         const ctx = canvas.getContext("2d");
         ctx.drawImage(videoEl, 0, 0, canvas.width, canvas.height);
-        const base64Image = canvas.toDataURL("image/jpeg", 0.8).split(",")[1];
+        const base64Image = canvas.toDataURL("image/jpeg", 0.85).split(",")[1];
 
-        // 3. Periksa API Key Gemini Vision
+        // 3. Cek API Key Gemini Vision
         if (!appSettings.gemini_api_key) {
-            statusEl.textContent = "Wajah diproses. Isi Gemini API Key di Pengaturan -> AI Vision untuk deteksi otomatis barang.";
-            showToast("Isi Gemini API Key di menu Pengaturan -> AI Vision agar barang terdeteksi otomatis.", true);
+            const msg = "Gemini API Key belum diisi di Pengaturan -> AI Vision.";
+            statusEl.textContent = msg;
+            showFullscreenFeedback(`<p class="text-xs font-bold text-amber-300">${msg}</p>`, "border-amber-400");
+            cooldownUntilTimestamp = Date.now() + 4000;
             return;
         }
 
@@ -962,7 +1050,7 @@ Kembalikan HANYA JSON valid dengan format persis berikut:
 }
 Jika tidak ada barang dari katalog yang terlihat, kembalikan {"items": []}.`;
 
-        const modelName = (appSettings.gemini_model || "gemini-2.5-flash").trim();
+        const modelName = (appSettings.gemini_model || "gemini-3.5-flash-lite").trim();
         const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(
             appSettings.gemini_api_key.trim()
         )}`;
@@ -995,7 +1083,8 @@ Jika tidak ada barang dari katalog yang terlihat, kembalikan {"items": []}.`;
         if (!response.ok) {
             const errMsg = result?.error?.message || "Gagal memanggil Gemini Vision API";
             statusEl.textContent = `Error AI Vision: ${errMsg}`;
-            showToast(`Error AI Vision: ${errMsg}`, true);
+            showFullscreenFeedback(`<p class="text-xs font-bold text-red-400">Error AI Vision: ${errMsg}</p>`, "border-red-500");
+            cooldownUntilTimestamp = Date.now() + 4000;
             return;
         }
 
@@ -1004,9 +1093,20 @@ Jika tidak ada barang dari katalog yang terlihat, kembalikan {"items": []}.`;
         const detectedList = Array.isArray(parsed.items) ? parsed.items : [];
 
         if (detectedList.length === 0) {
-            statusEl.textContent = "Tidak ada barang katalog terdeteksi di frame. Pastikan label menghadap kamera.";
-            showToast("Barang tidak terdeteksi jelas, coba jepret ulang atau pilih manual.", true);
+            const buyerLabel = scannedEmployee ? `Wajah: ${scannedEmployee.full_name}. ` : "";
+            statusEl.textContent = `${buyerLabel}Barang belum terbaca jelas. Letakkan barang di kotak hijau lalu jepret ulang.`;
+            showFullscreenFeedback(
+                `<p class="text-xs font-bold text-amber-300">${buyerLabel}Barang belum terdeteksi di frame</p>
+                 <p class="text-[11px] text-slate-300">Pastikan kemasan berada di dalam kotak hijau dan tidak tertutup jari.</p>`,
+                "border-amber-400"
+            );
+            cooldownUntilTimestamp = Date.now() + 3000;
             return;
+        }
+
+        // Kosongkan keranjang sisa sebelumnya jika auto-mode agar bersih per pembeli
+        if (isAutoTriggered) {
+            cartItems = [];
         }
 
         let addedCount = 0;
@@ -1025,14 +1125,59 @@ Jika tidak ada barang dari katalog yang terlihat, kembalikan {"items": []}.`;
         });
 
         renderCartList();
-        statusEl.textContent = `Berhasil mendeteksi ${addedCount} item belanjaan ke keranjang!`;
-        showToast(`AI Vision mendeteksi ${addedCount} item!`);
+
+        const nominalBelanja = cartItems.reduce((sum, item) => sum + item.unitPrice * item.quantity, 0);
+        const rate = appSettings.rupiah_per_point || 10000;
+        const estimasiPoin = Math.floor(nominalBelanja / rate);
+        const ringkasanStruk = cartItems
+            .map((i) => `${i.quantity} ${i.unitType === "stick" ? "Stick" : "Bungkus"} ${i.product.name}`)
+            .join(", ");
+
+        // JIKA AUTO-SIMPAN AKTIF & SYARAT TERPENUHI -> LANGSUNG SIMPAN TANPA KLIK!
+        if (isAutoTriggered && scannedEmployee && estimasiPoin >= 1) {
+            await processCashierTransaction(true, ringkasanStruk, nominalBelanja, estimasiPoin);
+            return;
+        }
+
+        // JIKA MANUAL ATAU TOTAL BELUM MENCAPAI 1 POIN -> TAMPILKAN RINGKASAN + TOMBOL SIMPAN DI LAYAR PENUH
+        const buyerText = scannedEmployee
+            ? `Pembeli: <span class="text-emerald-300">${scannedEmployee.full_name}</span>`
+            : `<span class="text-amber-300">Wajah pembeli belum terdaftar</span>`;
+
+        statusEl.textContent = `Terdeteksi ${addedCount} item (Rp ${formatRupiah(nominalBelanja)} | +${estimasiPoin} Poin).`;
+        showFullscreenFeedback(
+            `<div class="flex justify-between items-center text-xs font-bold">
+                <span>${buyerText}</span>
+                <span class="text-emerald-300">+${estimasiPoin} Poin</span>
+             </div>
+             <p class="text-xs text-slate-200">${ringkasanStruk}</p>
+             <p class="text-xs font-extrabold text-white">Total: Rp ${formatRupiah(nominalBelanja)}</p>
+             ${
+                 scannedEmployee && estimasiPoin >= 1
+                     ? `<button type="button" id="btn-fs-confirm-save"
+                            class="w-full mt-1 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold py-2.5 rounded-xl text-xs">
+                            SIMPAN TRANSAKSI & TAMBAH +${estimasiPoin} POIN
+                        </button>`
+                     : `<p class="text-[11px] text-amber-300">Minimal belanja Rp ${formatRupiah(rate)} & wajah terdaftar untuk simpan poin.</p>`
+             }`,
+            "border-emerald-400"
+        );
+
+        const fsConfirmBtn = document.getElementById("btn-fs-confirm-save");
+        if (fsConfirmBtn) {
+            fsConfirmBtn.addEventListener("click", async () => {
+                await processCashierTransaction(true, ringkasanStruk, nominalBelanja, estimasiPoin);
+            });
+        }
+        cooldownUntilTimestamp = Date.now() + 3000;
     } catch (err) {
         statusEl.textContent = `Gagal memproses AI Vision: ${err.message}`;
-        showToast(`Gagal AI Vision: ${err.message}`, true);
+        showFullscreenFeedback(`<p class="text-xs font-bold text-red-400">Gagal AI Vision: ${err.message}</p>`, "border-red-500");
+        cooldownUntilTimestamp = Date.now() + 3000;
     } finally {
+        isProcessingAiFrame = false;
         snapBtn.disabled = false;
-        snapBtn.textContent = "JEPRET & DETEKSI AI (WAJAH + BARANG)";
+        snapBtn.textContent = "JEPRET & DETEKSI AI SEKARANG";
     }
 }
 
@@ -1265,19 +1410,31 @@ function updateCheckoutBar() {
     btn.disabled = !scannedEmployee || estimasiPoin <= 0;
 }
 
-async function processCashierTransaction() {
+async function processCashierTransaction(fromFullscreen = false, customSummary = null, customNominal = null, customPoints = null) {
     if (!scannedEmployee || !currentWarung) return;
 
-    const nominalBelanja = cartItems.reduce((sum, item) => sum + item.unitPrice * item.quantity, 0);
+    const nominalBelanja = customNominal !== null
+        ? customNominal
+        : cartItems.reduce((sum, item) => sum + item.unitPrice * item.quantity, 0);
     const rate = appSettings.rupiah_per_point || 10000;
-    const estimasiPoin = Math.floor(nominalBelanja / rate);
+    const estimasiPoin = customPoints !== null
+        ? customPoints
+        : Math.floor(nominalBelanja / rate);
+
+    const notifyError = (msg) => {
+        showToast(msg, true);
+        if (fromFullscreen) {
+            showFullscreenFeedback(`<p class="text-xs font-bold text-red-400">${msg}</p>`, "border-red-500");
+            cooldownUntilTimestamp = Date.now() + 4000;
+        }
+    };
 
     if (nominalBelanja < rate) {
-        showToast(`Minimal belanja Rp ${formatRupiah(rate)} untuk mendapat 1 poin!`, true);
+        notifyError(`Minimal belanja Rp ${formatRupiah(rate)} untuk mendapat 1 poin!`);
         return;
     }
     if (nominalBelanja > appSettings.max_amount_per_tx) {
-        showToast(`Melebihi batas maksimal Rp ${formatRupiah(appSettings.max_amount_per_tx)} per transaksi!`, true);
+        notifyError(`Melebihi batas maksimal Rp ${formatRupiah(appSettings.max_amount_per_tx)} per transaksi!`);
         return;
     }
 
@@ -1289,13 +1446,15 @@ async function processCashierTransaction() {
 
     const todayCount = (empTxs || []).filter((t) => (t.created_at || "").startsWith(todayStr)).length;
     if (todayCount >= appSettings.max_tx_per_day) {
-        showToast(`Batas anti-fraud tercapai: Karyawan sudah transaksi ${appSettings.max_tx_per_day}x hari ini!`, true);
+        notifyError(`Batas anti-fraud: ${scannedEmployee.full_name} sudah transaksi ${appSettings.max_tx_per_day}x hari ini!`);
         return;
     }
 
-    const itemsSummary = cartItems
-        .map((i) => `${i.quantity} ${i.unitType === "stick" ? "Stick" : "Bungkus"} ${i.product.name}`)
-        .join(", ");
+    const itemsSummary = customSummary !== null
+        ? customSummary
+        : cartItems
+            .map((i) => `${i.quantity} ${i.unitType === "stick" ? "Stick" : "Bungkus"} ${i.product.name}`)
+            .join(", ");
 
     const { error: txErr } = await db.from("transactions").insert([
         {
@@ -1309,7 +1468,7 @@ async function processCashierTransaction() {
     ]);
 
     if (txErr) {
-        showToast(`Gagal menyimpan transaksi: ${txErr.message}`, true);
+        notifyError(`Gagal menyimpan transaksi: ${txErr.message}`);
         return;
     }
 
@@ -1320,21 +1479,43 @@ async function processCashierTransaction() {
         .eq("id", scannedEmployee.id);
 
     if (empErr) {
-        showToast(`Gagal memperbarui poin karyawan: ${empErr.message}`, true);
+        notifyError(`Gagal memperbarui poin karyawan: ${empErr.message}`);
         return;
     }
+
+    // Perbarui cache saldo poin di daftar wajah lokal
+    employeesWithFaces = employeesWithFaces.map((e) =>
+        e.id === scannedEmployee.id ? { ...e, points: newPoints } : e
+    );
 
     if (currentEmployee && currentEmployee.id === scannedEmployee.id) {
         saveEmployeeSession({ ...currentEmployee, points: newPoints });
     }
 
-    // Reset keranjang & pembeli agar langsung siap untuk antrean berikutnya
     const buyerName = scannedEmployee.full_name;
     cartItems = [];
     renderCartList();
     setIdentifiedBuyer(null);
     document.getElementById("cashier-emp-query").value = "";
+
     showToast(`Sukses (${buyerName})! +${estimasiPoin} Poin ditambahkan.`);
+
+    if (fromFullscreen) {
+        cooldownUntilTimestamp = Date.now() + 5000;
+        document.getElementById("ai-vision-status").textContent =
+            `Tersimpan: ${buyerName} (+${estimasiPoin} Poin). Siap pembeli berikutnya...`;
+        showFullscreenFeedback(
+            `<div class="flex justify-between items-center">
+                <span class="bg-emerald-500 text-slate-950 text-[11px] font-extrabold px-2.5 py-0.5 rounded-full">TRANSAKSI TERSIMPAN</span>
+                <span class="text-sm font-extrabold text-emerald-300">+${estimasiPoin} Poin</span>
+             </div>
+             <p class="text-sm font-extrabold text-white">${buyerName} (Saldo: ${newPoints} Poin)</p>
+             <p class="text-xs text-slate-200">${itemsSummary}</p>
+             <p class="text-xs font-bold text-emerald-300">Total: Rp ${formatRupiah(nominalBelanja)}</p>
+             <p class="text-[11px] text-sky-300 pt-1">Silakan pembeli berikutnya maju dalam 5 detik...</p>`,
+            "border-emerald-400"
+        );
+    }
 }
 
 // =========================================================
@@ -1354,7 +1535,7 @@ async function openPosSettingsScreen() {
     renderPosPointRules();
 
     document.getElementById("ai-gemini-key-input").value = appSettings.gemini_api_key || "";
-    document.getElementById("ai-gemini-model-input").value = appSettings.gemini_model || "gemini-2.5-flash";
+    document.getElementById("ai-gemini-model-input").value = appSettings.gemini_model || "gemini-3.5-flash-lite";
 }
 
 function renderPosSettingsProducts() {
@@ -1569,7 +1750,7 @@ async function handleAddPointRule() {
 
 async function handleSaveAiSettings() {
     const apiKey = document.getElementById("ai-gemini-key-input").value.trim();
-    const modelName = document.getElementById("ai-gemini-model-input").value.trim() || "gemini-2.5-flash";
+    const modelName = document.getElementById("ai-gemini-model-input").value.trim() || "gemini-3.5-flash-lite";
 
     const { error } = await db
         .from("app_settings")
@@ -1628,136 +1809,4 @@ document.addEventListener("DOMContentLoaded", () => {
     document.getElementById("btn-cancel-redeem").addEventListener("click", () => {
         document.getElementById("modal-redeem-confirm").classList.add("hidden");
     });
-    document.getElementById("btn-confirm-redeem").addEventListener("click", executeRedeem);
-
-    // History & Recap
-    document.getElementById("btn-back-from-history").addEventListener("click", renderEmployeeCard);
-    document.getElementById("btn-refresh-history").addEventListener("click", openHistoryScreen);
-    document.getElementById("tab-hist-personal").addEventListener("click", () => {
-        document.getElementById("section-hist-personal").classList.remove("hidden");
-        document.getElementById("section-hist-warung").classList.add("hidden");
-        document.getElementById("tab-hist-personal").className = "py-3 text-blue-700 border-b-2 border-blue-700";
-        document.getElementById("tab-hist-warung").className = "py-3 text-slate-500";
-    });
-    document.getElementById("tab-hist-warung").addEventListener("click", () => {
-        document.getElementById("section-hist-warung").classList.remove("hidden");
-        document.getElementById("section-hist-personal").classList.add("hidden");
-        document.getElementById("tab-hist-warung").className = "py-3 text-blue-700 border-b-2 border-blue-700";
-        document.getElementById("tab-hist-personal").className = "py-3 text-slate-500";
-    });
-
-    // Warung Login & Daftar
-    document.getElementById("btn-back-from-warung-login").addEventListener("click", () => {
-        window.history.replaceState({}, "", window.location.pathname);
-        if (currentEmployee) renderEmployeeCard();
-        else showView("view-emp-auth");
-    });
-    document.getElementById("tab-warung-signin").addEventListener("click", () => {
-        document.getElementById("section-warung-signin").classList.remove("hidden");
-        document.getElementById("section-warung-signup").classList.add("hidden");
-        document.getElementById("tab-warung-signin").className = "py-3 text-blue-700 border-b-2 border-blue-700";
-        document.getElementById("tab-warung-signup").className = "py-3 text-slate-500";
-    });
-    document.getElementById("tab-warung-signup").addEventListener("click", () => {
-        document.getElementById("section-warung-signup").classList.remove("hidden");
-        document.getElementById("section-warung-signin").classList.add("hidden");
-        document.getElementById("tab-warung-signup").className = "py-3 text-blue-700 border-b-2 border-blue-700";
-        document.getElementById("tab-warung-signin").className = "py-3 text-slate-500";
-    });
-    document.getElementById("zone-btn-pabrik").addEventListener("click", () => {
-        regWarungZone = "Area Pabrik";
-        document.getElementById("zone-btn-pabrik").className =
-            "flex-1 py-2.5 px-3 rounded-xl text-xs font-bold border-2 border-blue-700 bg-blue-50 text-blue-800";
-        document.getElementById("zone-btn-kost").className =
-            "flex-1 py-2.5 px-3 rounded-xl text-xs font-bold border border-slate-300 bg-white text-slate-600";
-    });
-    document.getElementById("zone-btn-kost").addEventListener("click", () => {
-        regWarungZone = "Area Kost";
-        document.getElementById("zone-btn-kost").className =
-            "flex-1 py-2.5 px-3 rounded-xl text-xs font-bold border-2 border-blue-700 bg-blue-50 text-blue-800";
-        document.getElementById("zone-btn-pabrik").className =
-            "flex-1 py-2.5 px-3 rounded-xl text-xs font-bold border border-slate-300 bg-white text-slate-600";
-    });
-    document.getElementById("btn-warung-login").addEventListener("click", handleWarungLogin);
-    document.getElementById("btn-warung-register").addEventListener("click", handleWarungRegister);
-
-    // Kasir AI Vision & POS
-    const exitCashierToLogin = () => {
-        saveWarungSession(null);
-        setIdentifiedBuyer(null);
-        cartItems = [];
-        document.getElementById("cashier-emp-query").value = "";
-        openWarungLoginScreen();
-    };
-    document.getElementById("btn-warung-logout").addEventListener("click", exitCashierToLogin);
-    document.getElementById("btn-warung-logout-header").addEventListener("click", exitCashierToLogin);
-    document.getElementById("btn-open-pos-settings").addEventListener("click", openPosSettingsScreen);
-
-    document.getElementById("btn-start-ai-cam").addEventListener("click", startAiVisionCamera);
-    document.getElementById("btn-stop-ai-cam").addEventListener("click", stopAiVisionCamera);
-    document.getElementById("btn-snap-ai-vision").addEventListener("click", snapAndDetectOneFrameAiVision);
-
-    document.getElementById("btn-start-qr-scan").addEventListener("click", startQrScanner);
-    document.getElementById("btn-stop-qr-scan").addEventListener("click", stopQrScanner);
-    document.getElementById("btn-lookup-emp").addEventListener("click", () => {
-        lookupEmployeeInCashier(document.getElementById("cashier-emp-query").value);
-    });
-    document.getElementById("btn-quick-enroll-face").addEventListener("click", () => {
-        if (scannedEmployee) openFaceEnrollmentModal(scannedEmployee);
-    });
-
-    document.getElementById("cashier-product-search").addEventListener("input", renderCashierProductList);
-    document.getElementById("cashier-unit-select").addEventListener("change", updateAddButtonPreview);
-    document.getElementById("cashier-qty-input").addEventListener("input", updateAddButtonPreview);
-    document.getElementById("btn-add-to-cart").addEventListener("click", addSelectedProductToCart);
-    document.getElementById("btn-process-tx").addEventListener("click", processCashierTransaction);
-
-    // POS Settings (3 Tab: Barang, Nilai Poin, AI Vision)
-    document.getElementById("btn-back-from-pos-settings").addEventListener("click", openCashierScreen);
-    const setPosTab = (activeTab) => {
-        ["products", "points", "ai"].forEach((t) => {
-            document.getElementById(`section-pos-${t}`).classList.toggle("hidden", t !== activeTab);
-            document.getElementById(`tab-pos-${t}`).className =
-                t === activeTab ? "py-3 text-blue-700 border-b-2 border-blue-700" : "py-3 text-slate-500";
-        });
-    };
-    document.getElementById("tab-pos-products").addEventListener("click", () => setPosTab("products"));
-    document.getElementById("tab-pos-points").addEventListener("click", () => setPosTab("points"));
-    document.getElementById("tab-pos-ai").addEventListener("click", () => setPosTab("ai"));
-
-    document.getElementById("btn-add-product").addEventListener("click", handleAddProduct);
-    document.getElementById("pos-prod-search").addEventListener("input", renderPosSettingsProducts);
-    document.getElementById("btn-cancel-edit-price").addEventListener("click", () => {
-        document.getElementById("modal-edit-price").classList.add("hidden");
-    });
-    document.getElementById("btn-save-edit-price").addEventListener("click", handleSaveEditedPrice);
-
-    document.getElementById("new-point-rule-input").addEventListener("input", (e) => {
-        const val = parseInt(e.target.value, 10) || 0;
-        const pts = val > 0 ? Math.floor(30000 / val) : 0;
-        document.getElementById("point-rule-sim-text").textContent =
-            val > 0
-                ? `Simulasi: Belanja Rp 30.000 → Dapat +${pts} Poin`
-                : `Aturan aktif saat ini: Rp ${formatRupiah(appSettings.rupiah_per_point)} = 1 Poin`;
-    });
-    document.getElementById("btn-add-point-rule").addEventListener("click", handleAddPointRule);
-    document.getElementById("btn-save-ai-settings").addEventListener("click", handleSaveAiSettings);
-
-    // Routing ketat berdasarkan URL
-    const urlParams = new URLSearchParams(window.location.search);
-    const modeParam = urlParams.get("mode");
-
-    if (modeParam === "kasir") {
-        if (currentWarung) {
-            openCashierScreen();
-        } else {
-            openWarungLoginScreen();
-        }
-    } else {
-        if (currentEmployee) {
-            renderEmployeeCard();
-        } else {
-            showView("view-emp-auth");
-        }
-    }
-});
+    document.getElementById("
