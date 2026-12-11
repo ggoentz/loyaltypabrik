@@ -1,8 +1,9 @@
 // =========================================================
-// 1. KONFIGURASI SUPABASE (PROYEK LOYALTYPABRIK)
+// 1. KONFIGURASI SUPABASE & ENGINE AI VISION
 // =========================================================
 const SUPABASE_URL = "https://zoencdqkequznfxxemea.supabase.co";
 const SUPABASE_ANON_KEY = "sb_publishable_MAcRhFIHjcDVyV18IjXdAw_da8wLt5b";
+const FACE_MODEL_URL = "https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.13/model";
 
 const db = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
@@ -16,11 +17,14 @@ let currentEmployee = JSON.parse(localStorage.getItem(EMP_STORAGE_KEY) || "null"
 let currentWarung = JSON.parse(localStorage.getItem(WARUNG_STORAGE_KEY) || "null");
 
 let productCatalog = [];
+let employeesWithFaces = [];
 let appSettings = {
     id: 1,
     rupiah_per_point: 10000,
     max_amount_per_tx: 500000,
-    max_tx_per_day: 3
+    max_tx_per_day: 3,
+    gemini_api_key: "",
+    gemini_model: "gemini-2.5-flash"
 };
 let pointRules = [];
 let warungList = [];
@@ -32,8 +36,15 @@ let selectedProduct = null;
 let cartItems = [];
 let pendingRedeemReward = null;
 let editingProductTarget = null;
+
 let html5QrScanner = null;
 let isScanningQr = false;
+
+let faceModelsLoaded = false;
+let aiVideoStream = null;
+let aiFaceLoopTimer = null;
+let enrollVideoStream = null;
+let enrollTargetEmployee = null;
 
 const REWARD_CATALOG = [
     {
@@ -69,10 +80,18 @@ const REWARD_CATALOG = [
 ];
 
 // =========================================================
-// 3. FUNGSI BANTU (FORMAT RUPIAH, TOAST, NAVIGASI)
+// 3. FUNGSI BANTU (FORMAT RUPIAH, TOAST, NAVIGASI, MODEL WAJAH)
 // =========================================================
 function formatRupiah(num) {
     return new Intl.NumberFormat("id-ID").format(Number(num) || 0);
+}
+
+function getProductUnitPrice(prod, unitType) {
+    if (!prod) return 0;
+    const bungkusPrice = Number(prod.harga_bungkus ?? prod.price) || 0;
+    const stickPrice = Number(prod.harga_stick) || 0;
+    if (unitType === "stick" && stickPrice > 0) return stickPrice;
+    return bungkusPrice;
 }
 
 function showToast(message, isError = false) {
@@ -91,6 +110,7 @@ function showToast(message, isError = false) {
 
 function showView(viewId) {
     stopQrScanner();
+    stopAiVisionCamera();
     const views = [
         "view-emp-auth",
         "view-emp-card",
@@ -123,8 +143,34 @@ function saveWarungSession(warung) {
     }
 }
 
+async function ensureFaceModelsLoaded() {
+    if (faceModelsLoaded) return true;
+    if (typeof faceapi === "undefined") {
+        showToast("Library Face Recognition belum termuat. Periksa koneksi internet.", true);
+        return false;
+    }
+    await Promise.all([
+        faceapi.nets.ssdMobilenetv1.loadFromUri(FACE_MODEL_URL),
+        faceapi.nets.faceLandmark68Net.loadFromUri(FACE_MODEL_URL),
+        faceapi.nets.faceRecognitionNet.loadFromUri(FACE_MODEL_URL)
+    ]);
+    faceModelsLoaded = true;
+    return true;
+}
+
+async function loadRegisteredFaces() {
+    const { data, error } = await db
+        .from("employees")
+        .select("*")
+        .not("face_descriptor", "is", null);
+
+    if (!error && data) {
+        employeesWithFaces = data.filter((e) => Array.isArray(e.face_descriptor) && e.face_descriptor.length === 128);
+    }
+}
+
 // =========================================================
-// 4. MODUL KARYAWAN (LOGIN, REGISTRASI & KARTU QR)
+// 4. MODUL KARYAWAN (LOGIN, REGISTRASI, REKAM WAJAH & KARTU QR)
 // =========================================================
 function renderEmployeeCard() {
     if (!currentEmployee) {
@@ -137,6 +183,16 @@ function renderEmployeeCard() {
     document.getElementById("card-emp-points").textContent = currentEmployee.points;
     document.getElementById("card-emp-id").textContent = `ID: ${currentEmployee.id}`;
 
+    const hasFace = Array.isArray(currentEmployee.face_descriptor) && currentEmployee.face_descriptor.length === 128;
+    const badge = document.getElementById("emp-face-status-badge");
+    if (hasFace) {
+        badge.textContent = "Wajah Terdaftar";
+        badge.className = "text-xs bg-emerald-100 text-emerald-800 font-semibold px-2.5 py-1 rounded-full";
+    } else {
+        badge.textContent = "Wajah Belum Direkam";
+        badge.className = "text-xs bg-amber-100 text-amber-800 font-semibold px-2.5 py-1 rounded-full";
+    }
+
     const qrContainer = document.getElementById("qrcode-container");
     qrContainer.innerHTML = "";
     new QRCode(qrContainer, {
@@ -147,6 +203,83 @@ function renderEmployeeCard() {
         colorLight: "#ffffff",
         correctLevel: QRCode.CorrectLevel.M
     });
+}
+
+async function openFaceEnrollmentModal(empTarget) {
+    if (!empTarget) return;
+    enrollTargetEmployee = empTarget;
+    document.getElementById("face-enroll-title").textContent = `Rekam Wajah: ${empTarget.full_name}`;
+    document.getElementById("face-enroll-status").textContent = "Menyiapkan kamera & model AI wajah...";
+    document.getElementById("modal-face-enroll").classList.remove("hidden");
+
+    try {
+        const videoEl = document.getElementById("face-enroll-video");
+        enrollVideoStream = await navigator.mediaDevices.getUserMedia({
+            video: { facingMode: "user", width: { ideal: 640 } },
+            audio: false
+        });
+        videoEl.srcObject = enrollVideoStream;
+        await ensureFaceModelsLoaded();
+        document.getElementById("face-enroll-status").textContent = "Kamera siap! Posisikan wajah di tengah lalu klik Simpan Wajah.";
+    } catch (err) {
+        document.getElementById("face-enroll-status").textContent = `Gagal membuka kamera: ${err.message}`;
+    }
+}
+
+function closeFaceEnrollmentModal() {
+    document.getElementById("modal-face-enroll").classList.add("hidden");
+    if (enrollVideoStream) {
+        enrollVideoStream.getTracks().forEach((t) => t.stop());
+        enrollVideoStream = null;
+    }
+    enrollTargetEmployee = null;
+}
+
+async function captureAndSaveFaceEnrollment() {
+    if (!enrollTargetEmployee) return;
+    const statusEl = document.getElementById("face-enroll-status");
+    const videoEl = document.getElementById("face-enroll-video");
+    statusEl.textContent = "Menganalisis titik biometrik wajah...";
+
+    try {
+        await ensureFaceModelsLoaded();
+        const detection = await faceapi
+            .detectSingleFace(videoEl, new faceapi.SsdMobilenetv1Options({ minConfidence: 0.5 }))
+            .withFaceLandmarks()
+            .withFaceDescriptor();
+
+        if (!detection) {
+            statusEl.textContent = "Wajah tidak terdeteksi jelas! Pastikan wajah terang menghadap kamera.";
+            return;
+        }
+
+        const descriptorArray = Array.from(detection.descriptor);
+        const { data, error } = await db
+            .from("employees")
+            .update({ face_descriptor: descriptorArray })
+            .eq("id", enrollTargetEmployee.id)
+            .select()
+            .single();
+
+        if (error) {
+            statusEl.textContent = `Gagal menyimpan ke database: ${error.message}`;
+            return;
+        }
+
+        if (currentEmployee && currentEmployee.id === data.id) {
+            saveEmployeeSession(data);
+            renderEmployeeCard();
+        }
+        if (scannedEmployee && scannedEmployee.id === data.id) {
+            scannedEmployee = data;
+            document.getElementById("btn-quick-enroll-face").classList.add("hidden");
+        }
+        await loadRegisteredFaces();
+        showToast(`Wajah ${data.full_name} berhasil direkam!`);
+        closeFaceEnrollmentModal();
+    } catch (err) {
+        statusEl.textContent = `Terjadi kesalahan: ${err.message}`;
+    }
 }
 
 async function handleEmployeeLogin() {
@@ -206,7 +339,7 @@ async function handleEmployeeRegister() {
         return;
     }
     saveEmployeeSession(data);
-    showToast("Pendaftaran berhasil! Kartu QR Anda siap.");
+    showToast("Pendaftaran berhasil! Silakan rekam wajah Anda untuk transaksi kilat.");
     renderEmployeeCard();
 }
 
@@ -609,7 +742,7 @@ async function handleWarungRegister() {
 }
 
 // =========================================================
-// 8. MODUL MODE KASIR WARUNG (SCAN QR + KATALOG POS)
+// 8. MODUL MODE KASIR WARUNG (AI VISION 1-FRAME + POS)
 // =========================================================
 async function openCashierScreen() {
     if (!currentWarung) {
@@ -620,7 +753,7 @@ async function openCashierScreen() {
     document.getElementById("cashier-warung-name").textContent = currentWarung.warung_name;
     document.getElementById("cashier-warung-zone").textContent = currentWarung.warung_zone;
 
-    await loadCatalogAndSettings();
+    await Promise.all([loadCatalogAndSettings(), loadRegisteredFaces()]);
     renderCashierProductList();
     renderCartList();
 }
@@ -645,7 +778,7 @@ async function loadCatalogAndSettings() {
         .maybeSingle();
 
     if (settings) {
-        appSettings = settings;
+        appSettings = { ...appSettings, ...settings };
     }
 
     const rate = appSettings.rupiah_per_point || 10000;
@@ -654,6 +787,253 @@ async function loadCatalogAndSettings() {
             appSettings.max_amount_per_tx
         )}/transaksi, maks ${appSettings.max_tx_per_day}x/hari)`;
     updateAddButtonPreview();
+}
+
+function setIdentifiedBuyer(emp, methodLabel = "Teridentifikasi") {
+    scannedEmployee = emp;
+    const resBox = document.getElementById("cashier-emp-result");
+    const quickEnrollBtn = document.getElementById("btn-quick-enroll-face");
+
+    if (!emp) {
+        resBox.classList.add("hidden");
+        quickEnrollBtn.classList.add("hidden");
+        updateCheckoutBar();
+        return;
+    }
+
+    document.getElementById("cashier-emp-name").textContent = emp.full_name;
+    document.getElementById("cashier-emp-phone").textContent = emp.phone_number;
+    document.getElementById("cashier-emp-points").textContent = emp.points;
+    document.getElementById("cashier-emp-match-method").textContent = methodLabel;
+    resBox.classList.remove("hidden");
+
+    const hasFace = Array.isArray(emp.face_descriptor) && emp.face_descriptor.length === 128;
+    quickEnrollBtn.classList.toggle("hidden", hasFace);
+    updateCheckoutBar();
+}
+
+function findBestMatchingEmployee(queryDescriptor) {
+    if (!queryDescriptor || employeesWithFaces.length === 0) return null;
+    let bestEmp = null;
+    let bestDist = 0.50; // Ambang akurasi wajah (semakin kecil semakin ketat)
+
+    for (const emp of employeesWithFaces) {
+        const stored = Float32Array.from(emp.face_descriptor);
+        const dist = faceapi.euclideanDistance(queryDescriptor, stored);
+        if (dist < bestDist) {
+            bestDist = dist;
+            bestEmp = emp;
+        }
+    }
+    return bestEmp;
+}
+
+async function startAiVisionCamera() {
+    const wrapper = document.getElementById("ai-cam-wrapper");
+    const videoEl = document.getElementById("ai-vision-video");
+    const liveBadge = document.getElementById("ai-face-live-badge");
+
+    wrapper.classList.remove("hidden");
+    liveBadge.textContent = "Memuat model AI wajah...";
+
+    try {
+        aiVideoStream = await navigator.mediaDevices.getUserMedia({
+            video: { facingMode: "environment", width: { ideal: 1280 }, height: { ideal: 720 } },
+            audio: false
+        });
+        videoEl.srcObject = aiVideoStream;
+
+        const ready = await ensureFaceModelsLoaded();
+        if (!ready) return;
+
+        await loadRegisteredFaces();
+        liveBadge.textContent = `Aktif (${employeesWithFaces.length} wajah terdaftar)`;
+
+        if (aiFaceLoopTimer) clearInterval(aiFaceLoopTimer);
+        aiFaceLoopTimer = setInterval(async () => {
+            if (!aiVideoStream || videoEl.paused || videoEl.ended) return;
+            try {
+                const detection = await faceapi
+                    .detectSingleFace(videoEl, new faceapi.SsdMobilenetv1Options({ minConfidence: 0.55 }))
+                    .withFaceLandmarks()
+                    .withFaceDescriptor();
+
+                if (detection) {
+                    const matched = findBestMatchingEmployee(detection.descriptor);
+                    if (matched) {
+                        liveBadge.textContent = `Wajah: ${matched.full_name}`;
+                        liveBadge.className = "bg-emerald-600 text-white text-[11px] font-bold px-2.5 py-1 rounded-full";
+                        if (!scannedEmployee || scannedEmployee.id !== matched.id) {
+                            setIdentifiedBuyer(matched, "Wajah Otomatis");
+                        }
+                    } else {
+                        liveBadge.textContent = "Wajah terdeteksi (belum terdaftar)";
+                        liveBadge.className = "bg-amber-500 text-slate-950 text-[11px] font-bold px-2.5 py-1 rounded-full";
+                    }
+                }
+            } catch (_) {}
+        }, 1200);
+    } catch (err) {
+        wrapper.classList.add("hidden");
+        showToast(`Kamera AI gagal dibuka: ${err.message}`, true);
+    }
+}
+
+function stopAiVisionCamera() {
+    if (aiFaceLoopTimer) {
+        clearInterval(aiFaceLoopTimer);
+        aiFaceLoopTimer = null;
+    }
+    if (aiVideoStream) {
+        aiVideoStream.getTracks().forEach((t) => t.stop());
+        aiVideoStream = null;
+    }
+    const wrapper = document.getElementById("ai-cam-wrapper");
+    if (wrapper) wrapper.classList.add("hidden");
+}
+
+async function snapAndDetectOneFrameAiVision() {
+    const videoEl = document.getElementById("ai-vision-video");
+    const statusEl = document.getElementById("ai-vision-status");
+    const snapBtn = document.getElementById("btn-snap-ai-vision");
+
+    if (!aiVideoStream || !videoEl.videoWidth) {
+        showToast("Nyalakan Kamera AI terlebih dahulu!", true);
+        return;
+    }
+
+    snapBtn.disabled = true;
+    snapBtn.textContent = "MENDETEKSI WAJAH & BARANG...";
+    statusEl.textContent = "Memproses 1 frame gambar dengan AI Vision...";
+
+    try {
+        // 1. Deteksi ulang wajah pada frame yang sama
+        if (faceModelsLoaded) {
+            const detection = await faceapi
+                .detectSingleFace(videoEl, new faceapi.SsdMobilenetv1Options({ minConfidence: 0.5 }))
+                .withFaceLandmarks()
+                .withFaceDescriptor();
+
+            if (detection) {
+                const matched = findBestMatchingEmployee(detection.descriptor);
+                if (matched) {
+                    setIdentifiedBuyer(matched, "AI Vision 1-Frame");
+                }
+            }
+        }
+
+        // 2. Kompresi frame ke JPEG 640px agar cepat dikirim ke Gemini Vision
+        const canvas = document.createElement("canvas");
+        const scale = Math.min(1, 640 / videoEl.videoWidth);
+        canvas.width = Math.round(videoEl.videoWidth * scale);
+        canvas.height = Math.round(videoEl.videoHeight * scale);
+        const ctx = canvas.getContext("2d");
+        ctx.drawImage(videoEl, 0, 0, canvas.width, canvas.height);
+        const base64Image = canvas.toDataURL("image/jpeg", 0.8).split(",")[1];
+
+        // 3. Periksa API Key Gemini Vision
+        if (!appSettings.gemini_api_key) {
+            statusEl.textContent = "Wajah diproses. Isi Gemini API Key di Pengaturan -> AI Vision untuk deteksi otomatis barang.";
+            showToast("Isi Gemini API Key di menu Pengaturan -> AI Vision agar barang terdeteksi otomatis.", true);
+            return;
+        }
+
+        const catalogSummary = productCatalog.map((p) => ({
+            id: p.id,
+            name: p.name,
+            harga_bungkus: Number(p.harga_bungkus ?? p.price) || 0,
+            harga_stick: Number(p.harga_stick) || 0
+        }));
+
+        const promptText = `Kamu adalah sistem kasir AI Vision untuk warung di Indonesia.
+Analisis foto meja kasir ini dan identifikasi SEMUA barang belanjaan yang terlihat di area meja/tangan pembeli.
+Cocokkan HANYA dengan daftar katalog resmi berikut:
+${JSON.stringify(catalogSummary)}
+
+Aturan satuan:
+- "bungkus": kemasan utuh (bungkus rokok, botol/gelas minuman, sachet, bungkus makanan).
+- "stick": batang eceran / ketengan (misal rokok batangan lepas di luar bungkus). Hanya gunakan "stick" jika produk tersebut memiliki harga_stick > 0.
+
+Kembalikan HANYA JSON valid dengan format persis berikut:
+{
+  "items": [
+    { "product_id": 1, "product_name": "Nama Produk", "unit": "bungkus", "qty": 1 }
+  ]
+}
+Jika tidak ada barang dari katalog yang terlihat, kembalikan {"items": []}.`;
+
+        const modelName = (appSettings.gemini_model || "gemini-2.5-flash").trim();
+        const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(
+            appSettings.gemini_api_key.trim()
+        )}`;
+
+        const response = await fetch(endpoint, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+                contents: [
+                    {
+                        parts: [
+                            { text: promptText },
+                            {
+                                inline_data: {
+                                    mime_type: "image/jpeg",
+                                    data: base64Image
+                                }
+                            }
+                        ]
+                    }
+                ],
+                generationConfig: {
+                    temperature: 0.1,
+                    responseMimeType: "application/json"
+                }
+            })
+        });
+
+        const result = await response.json();
+        if (!response.ok) {
+            const errMsg = result?.error?.message || "Gagal memanggil Gemini Vision API";
+            statusEl.textContent = `Error AI Vision: ${errMsg}`;
+            showToast(`Error AI Vision: ${errMsg}`, true);
+            return;
+        }
+
+        const rawText = result?.candidates?.[0]?.content?.parts?.[0]?.text || "{}";
+        const parsed = JSON.parse(rawText);
+        const detectedList = Array.isArray(parsed.items) ? parsed.items : [];
+
+        if (detectedList.length === 0) {
+            statusEl.textContent = "Tidak ada barang katalog terdeteksi di frame. Pastikan label menghadap kamera.";
+            showToast("Barang tidak terdeteksi jelas, coba jepret ulang atau pilih manual.", true);
+            return;
+        }
+
+        let addedCount = 0;
+        detectedList.forEach((det) => {
+            const prod =
+                productCatalog.find((p) => p.id === det.product_id) ||
+                productCatalog.find((p) => p.name.toLowerCase() === String(det.product_name || "").toLowerCase());
+            if (!prod) return;
+
+            const hasStickPrice = (Number(prod.harga_stick) || 0) > 0;
+            const unitType = det.unit === "stick" && hasStickPrice ? "stick" : "bungkus";
+            const qty = Math.max(1, parseInt(det.qty, 10) || 1);
+
+            addItemToCart(prod, unitType, qty);
+            addedCount += qty;
+        });
+
+        renderCartList();
+        statusEl.textContent = `Berhasil mendeteksi ${addedCount} item belanjaan ke keranjang!`;
+        showToast(`AI Vision mendeteksi ${addedCount} item!`);
+    } catch (err) {
+        statusEl.textContent = `Gagal memproses AI Vision: ${err.message}`;
+        showToast(`Gagal AI Vision: ${err.message}`, true);
+    } finally {
+        snapBtn.disabled = false;
+        snapBtn.textContent = "JEPRET & DETEKSI AI (WAJAH + BARANG)";
+    }
 }
 
 function startQrScanner() {
@@ -678,7 +1058,7 @@ function startQrScanner() {
         .catch((err) => {
             isScanningQr = false;
             wrapper.classList.add("hidden");
-            showToast(`Kamera tidak dapat diakses (${err}). Gunakan input manual No. HP / ID QR.`, true);
+            showToast(`Kamera QR tidak dapat diakses (${err}).`, true);
         });
 }
 
@@ -713,20 +1093,13 @@ async function lookupEmployeeInCashier(rawQuery) {
         return;
     }
     if (!data) {
-        scannedEmployee = null;
-        document.getElementById("cashier-emp-result").classList.add("hidden");
+        setIdentifiedBuyer(null);
         showToast("Data karyawan tidak ditemukan!", true);
-        updateCheckoutBar();
         return;
     }
 
-    scannedEmployee = data;
-    document.getElementById("cashier-emp-name").textContent = data.full_name;
-    document.getElementById("cashier-emp-phone").textContent = data.phone_number;
-    document.getElementById("cashier-emp-points").textContent = data.points;
-    document.getElementById("cashier-emp-result").classList.remove("hidden");
+    setIdentifiedBuyer(data, "Input Manual / QR");
     showToast(`Karyawan ditemukan: ${data.full_name}`);
-    updateCheckoutBar();
 }
 
 function renderCashierProductList() {
@@ -739,22 +1112,32 @@ function renderCashierProductList() {
     listEl.innerHTML = "";
 
     if (filtered.length === 0) {
-        listEl.innerHTML = `<p class="text-xs text-slate-500">Barang tidak ditemukan. Tambahkan lewat tombol ATUR DAFTAR BARANG & NILAI POIN.</p>`;
+        listEl.innerHTML = `<p class="text-xs text-slate-500">Barang tidak ditemukan.</p>`;
         return;
     }
 
     filtered.forEach((prod) => {
-        const isSelected = selectedProduct?.name === prod.name;
+        const isSelected = selectedProduct?.id === prod.id;
+        const pBungkus = getProductUnitPrice(prod, "bungkus");
+        const pStick = Number(prod.harga_stick) || 0;
+
         const row = document.createElement("div");
-        row.className = `px-3 py-2.5 rounded-xl cursor-pointer flex justify-between items-center text-xs ${
+        row.className = `px-3 py-2 rounded-xl cursor-pointer flex justify-between items-center text-xs ${
             isSelected ? "border-2 border-blue-700 bg-white font-bold" : "border border-slate-200 bg-white"
         }`;
         row.innerHTML = `
             <span class="text-slate-900">${prod.name}</span>
-            <span class="font-semibold text-blue-700">Rp ${formatRupiah(prod.price)}</span>
+            <span class="font-semibold text-blue-700 text-right">
+                Bks: Rp ${formatRupiah(pBungkus)}
+                ${pStick > 0 ? `<br><span class="text-[10px] text-emerald-700">Stick: Rp ${formatRupiah(pStick)}</span>` : ""}
+            </span>
         `;
         row.addEventListener("click", () => {
             selectedProduct = prod;
+            const unitSel = document.getElementById("cashier-unit-select");
+            if (pStick <= 0) {
+                unitSel.value = "bungkus";
+            }
             renderCashierProductList();
             updateAddButtonPreview();
         });
@@ -764,12 +1147,37 @@ function renderCashierProductList() {
 
 function updateAddButtonPreview() {
     const qty = parseInt(document.getElementById("cashier-qty-input").value, 10) || 0;
-    const subtotal = (selectedProduct?.price || 0) * qty;
+    const unitSel = document.getElementById("cashier-unit-select");
+    const hasStick = (Number(selectedProduct?.harga_stick) || 0) > 0;
+    if (!hasStick && unitSel.value === "stick") {
+        unitSel.value = "bungkus";
+    }
+    const unitPrice = getProductUnitPrice(selectedProduct, unitSel.value);
+    const subtotal = unitPrice * qty;
     document.getElementById("btn-add-to-cart").textContent = `+ TAMBAH (Rp ${formatRupiah(subtotal)})`;
+}
+
+function addItemToCart(prod, unitType, qty) {
+    const hasStick = (Number(prod.harga_stick) || 0) > 0;
+    const finalUnit = unitType === "stick" && hasStick ? "stick" : "bungkus";
+    const unitPrice = getProductUnitPrice(prod, finalUnit);
+
+    const idx = cartItems.findIndex((item) => item.product.id === prod.id && item.unitType === finalUnit);
+    if (idx >= 0) {
+        cartItems[idx].quantity += qty;
+    } else {
+        cartItems.push({
+            product: prod,
+            unitType: finalUnit,
+            unitPrice,
+            quantity: qty
+        });
+    }
 }
 
 function addSelectedProductToCart() {
     const qty = parseInt(document.getElementById("cashier-qty-input").value, 10) || 0;
+    const unitType = document.getElementById("cashier-unit-select").value;
     if (!selectedProduct) {
         showToast("Pilih barang terlebih dahulu!", true);
         return;
@@ -779,13 +1187,7 @@ function addSelectedProductToCart() {
         return;
     }
 
-    const idx = cartItems.findIndex((item) => item.product.name === selectedProduct.name);
-    if (idx >= 0) {
-        cartItems[idx].quantity += qty;
-    } else {
-        cartItems.push({ product: selectedProduct, quantity: qty });
-    }
-
+    addItemToCart(selectedProduct, unitType, qty);
     document.getElementById("cashier-qty-input").value = "1";
     document.getElementById("cashier-product-search").value = "";
     renderCashierProductList();
@@ -808,18 +1210,41 @@ function renderCartList() {
     listEl.innerHTML = "";
 
     cartItems.forEach((item, index) => {
-        const subtotal = item.product.price * item.quantity;
+        const subtotal = item.unitPrice * item.quantity;
+        const unitLabel = item.unitType === "stick" ? "Stick" : "Bungkus";
+        const badgeColor =
+            item.unitType === "stick"
+                ? "bg-amber-100 text-amber-800"
+                : "bg-blue-100 text-blue-800";
+
         const row = document.createElement("div");
-        row.className = "flex justify-between items-center bg-white border border-slate-200 rounded-lg px-3 py-2 text-xs";
+        row.className = "flex justify-between items-center bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs";
         row.innerHTML = `
-            <div>
-                <p class="font-semibold text-slate-900">${item.product.name} (${item.quantity} × Rp ${formatRupiah(item.product.price)})</p>
-                <p class="text-[11px] text-blue-700 font-semibold">Subtotal: Rp ${formatRupiah(subtotal)}</p>
+            <div class="space-y-0.5">
+                <div class="flex items-center gap-1.5">
+                    <span class="font-bold text-slate-900">${item.product.name}</span>
+                    <span class="text-[10px] font-bold px-2 py-0.5 rounded-full ${badgeColor}">${unitLabel}</span>
+                </div>
+                <p class="text-[11px] text-blue-700 font-semibold">
+                    ${item.quantity} × Rp ${formatRupiah(item.unitPrice)} = Rp ${formatRupiah(subtotal)}
+                </p>
             </div>
-            <button class="text-red-600 font-bold text-[11px] px-2 py-1">Hapus</button>
+            <div class="flex items-center gap-1.5">
+                <button class="btn-dec bg-slate-200 text-slate-800 font-bold w-6 h-6 rounded-full">-</button>
+                <span class="font-bold w-4 text-center">${item.quantity}</span>
+                <button class="btn-inc bg-blue-700 text-white font-bold w-6 h-6 rounded-full">+</button>
+            </div>
         `;
-        row.querySelector("button").addEventListener("click", () => {
-            cartItems.splice(index, 1);
+        row.querySelector(".btn-dec").addEventListener("click", () => {
+            if (cartItems[index].quantity > 1) {
+                cartItems[index].quantity -= 1;
+            } else {
+                cartItems.splice(index, 1);
+            }
+            renderCartList();
+        });
+        row.querySelector(".btn-inc").addEventListener("click", () => {
+            cartItems[index].quantity += 1;
             renderCartList();
         });
         listEl.appendChild(row);
@@ -829,7 +1254,7 @@ function renderCartList() {
 }
 
 function updateCheckoutBar() {
-    const nominalBelanja = cartItems.reduce((sum, item) => sum + item.product.price * item.quantity, 0);
+    const nominalBelanja = cartItems.reduce((sum, item) => sum + item.unitPrice * item.quantity, 0);
     const rate = appSettings.rupiah_per_point || 10000;
     const estimasiPoin = Math.floor(nominalBelanja / rate);
 
@@ -843,7 +1268,7 @@ function updateCheckoutBar() {
 async function processCashierTransaction() {
     if (!scannedEmployee || !currentWarung) return;
 
-    const nominalBelanja = cartItems.reduce((sum, item) => sum + item.product.price * item.quantity, 0);
+    const nominalBelanja = cartItems.reduce((sum, item) => sum + item.unitPrice * item.quantity, 0);
     const rate = appSettings.rupiah_per_point || 10000;
     const estimasiPoin = Math.floor(nominalBelanja / rate);
 
@@ -868,7 +1293,9 @@ async function processCashierTransaction() {
         return;
     }
 
-    const itemsSummary = cartItems.map((i) => `${i.quantity}x ${i.product.name}`).join(", ");
+    const itemsSummary = cartItems
+        .map((i) => `${i.quantity} ${i.unitType === "stick" ? "Stick" : "Bungkus"} ${i.product.name}`)
+        .join(", ");
 
     const { error: txErr } = await db.from("transactions").insert([
         {
@@ -897,19 +1324,21 @@ async function processCashierTransaction() {
         return;
     }
 
-    scannedEmployee.points = newPoints;
-    document.getElementById("cashier-emp-points").textContent = newPoints;
     if (currentEmployee && currentEmployee.id === scannedEmployee.id) {
         saveEmployeeSession({ ...currentEmployee, points: newPoints });
     }
 
+    // Reset keranjang & pembeli agar langsung siap untuk antrean berikutnya
+    const buyerName = scannedEmployee.full_name;
     cartItems = [];
     renderCartList();
-    showToast(`Transaksi sukses di ${currentWarung.warung_name}! +${estimasiPoin} Poin ditambahkan.`);
+    setIdentifiedBuyer(null);
+    document.getElementById("cashier-emp-query").value = "";
+    showToast(`Sukses (${buyerName})! +${estimasiPoin} Poin ditambahkan.`);
 }
 
 // =========================================================
-// 9. MODUL PENGATURAN KATALOG BARANG & DAFTAR NILAI POIN
+// 9. MODUL PENGATURAN KATALOG BARANG, NILAI POIN & AI VISION
 // =========================================================
 async function openPosSettingsScreen() {
     showView("view-pos-settings");
@@ -923,6 +1352,9 @@ async function openPosSettingsScreen() {
     pointRules = rules || [];
     renderPosSettingsProducts();
     renderPosPointRules();
+
+    document.getElementById("ai-gemini-key-input").value = appSettings.gemini_api_key || "";
+    document.getElementById("ai-gemini-model-input").value = appSettings.gemini_model || "gemini-2.5-flash";
 }
 
 function renderPosSettingsProducts() {
@@ -931,17 +1363,21 @@ function renderPosSettingsProducts() {
         ? productCatalog.filter((p) => p.name.toLowerCase().includes(query))
         : productCatalog;
 
-    document.getElementById("tab-pos-products").textContent = `Daftar Barang (${productCatalog.length})`;
+    document.getElementById("tab-pos-products").textContent = `Barang (${productCatalog.length})`;
     const listEl = document.getElementById("pos-product-list");
     listEl.innerHTML = "";
 
     filtered.forEach((prod) => {
+        const pBungkus = getProductUnitPrice(prod, "bungkus");
+        const pStick = Number(prod.harga_stick) || 0;
+
         const card = document.createElement("div");
         card.className = "border border-slate-200 rounded-xl p-3 flex justify-between items-center text-xs";
         card.innerHTML = `
             <div>
                 <p class="font-bold text-slate-900">${prod.name}</p>
-                <p class="font-semibold text-blue-700">Rp ${formatRupiah(prod.price)} / satuan</p>
+                <p class="font-semibold text-blue-700">Bungkus: Rp ${formatRupiah(pBungkus)}</p>
+                <p class="text-[11px] text-emerald-700">${pStick > 0 ? `Stick: Rp ${formatRupiah(pStick)}` : "Stick: Tidak dijual eceran"}</p>
             </div>
             <div class="space-x-2">
                 <button class="btn-edit text-blue-700 font-bold">Ubah</button>
@@ -951,7 +1387,8 @@ function renderPosSettingsProducts() {
         card.querySelector(".btn-edit").addEventListener("click", () => {
             editingProductTarget = prod;
             document.getElementById("modal-edit-prod-title").textContent = `Ubah Harga: ${prod.name}`;
-            document.getElementById("modal-edit-prod-price").value = prod.price;
+            document.getElementById("modal-edit-prod-bungkus").value = pBungkus;
+            document.getElementById("modal-edit-prod-stick").value = pStick;
             document.getElementById("modal-edit-price").classList.remove("hidden");
         });
         card.querySelector(".btn-del").addEventListener("click", async () => {
@@ -970,16 +1407,24 @@ function renderPosSettingsProducts() {
 
 async function handleAddProduct() {
     const name = document.getElementById("new-prod-name").value.trim();
-    const price = parseInt(document.getElementById("new-prod-price").value, 10) || 0;
+    const hargaBungkus = parseInt(document.getElementById("new-prod-price-bungkus").value, 10) || 0;
+    const hargaStick = parseInt(document.getElementById("new-prod-price-stick").value, 10) || 0;
 
-    if (!name || price <= 0) {
-        showToast("Nama barang dan harga satuan wajib diisi!", true);
+    if (!name || hargaBungkus <= 0) {
+        showToast("Nama barang dan harga bungkus wajib diisi!", true);
         return;
     }
 
     const { data, error } = await db
         .from("products")
-        .insert([{ name, price }])
+        .insert([
+            {
+                name,
+                price: hargaBungkus,
+                harga_bungkus: hargaBungkus,
+                harga_stick: hargaStick
+            }
+        ])
         .select()
         .single();
 
@@ -990,19 +1435,25 @@ async function handleAddProduct() {
 
     productCatalog = [...productCatalog, data].sort((a, b) => a.name.localeCompare(b.name));
     document.getElementById("new-prod-name").value = "";
-    document.getElementById("new-prod-price").value = "";
+    document.getElementById("new-prod-price-bungkus").value = "";
+    document.getElementById("new-prod-price-stick").value = "";
     renderPosSettingsProducts();
     showToast("Barang ditambahkan ke katalog!");
 }
 
 async function handleSaveEditedPrice() {
     if (!editingProductTarget) return;
-    const newPrice = parseInt(document.getElementById("modal-edit-prod-price").value, 10) || 0;
-    if (newPrice <= 0) return;
+    const newBungkus = parseInt(document.getElementById("modal-edit-prod-bungkus").value, 10) || 0;
+    const newStick = parseInt(document.getElementById("modal-edit-prod-stick").value, 10) || 0;
+    if (newBungkus <= 0) return;
 
     const { error } = await db
         .from("products")
-        .update({ price: newPrice })
+        .update({
+            price: newBungkus,
+            harga_bungkus: newBungkus,
+            harga_stick: newStick
+        })
         .eq("id", editingProductTarget.id);
 
     if (error) {
@@ -1011,12 +1462,14 @@ async function handleSaveEditedPrice() {
     }
 
     productCatalog = productCatalog.map((p) =>
-        p.id === editingProductTarget.id ? { ...p, price: newPrice } : p
+        p.id === editingProductTarget.id
+            ? { ...p, price: newBungkus, harga_bungkus: newBungkus, harga_stick: newStick }
+            : p
     );
     document.getElementById("modal-edit-price").classList.add("hidden");
     editingProductTarget = null;
     renderPosSettingsProducts();
-    showToast("Harga satuan diperbarui!");
+    showToast("Harga bungkus & stick diperbarui!");
 }
 
 function renderPosPointRules() {
@@ -1114,8 +1567,30 @@ async function handleAddPointRule() {
     await activatePointRate(newRate);
 }
 
+async function handleSaveAiSettings() {
+    const apiKey = document.getElementById("ai-gemini-key-input").value.trim();
+    const modelName = document.getElementById("ai-gemini-model-input").value.trim() || "gemini-2.5-flash";
+
+    const { error } = await db
+        .from("app_settings")
+        .update({
+            gemini_api_key: apiKey,
+            gemini_model: modelName
+        })
+        .eq("id", 1);
+
+    if (error) {
+        showToast(`Gagal menyimpan pengaturan AI: ${error.message}`, true);
+        return;
+    }
+
+    appSettings.gemini_api_key = apiKey;
+    appSettings.gemini_model = modelName;
+    showToast("Pengaturan AI Vision berhasil disimpan!");
+}
+
 // =========================================================
-// 10. EVENT LISTENERS & ROUTING PERAN OTOMATIS
+// 10. EVENT LISTENERS & ROUTING KETAT PERAN
 // =========================================================
 document.addEventListener("DOMContentLoaded", () => {
     // Tab Login / Daftar Karyawan
@@ -1134,6 +1609,10 @@ document.addEventListener("DOMContentLoaded", () => {
 
     document.getElementById("btn-emp-login").addEventListener("click", handleEmployeeLogin);
     document.getElementById("btn-emp-register").addEventListener("click", handleEmployeeRegister);
+    document.getElementById("btn-open-face-enroll").addEventListener("click", () => openFaceEnrollmentModal(currentEmployee));
+    document.getElementById("btn-cancel-face-enroll").addEventListener("click", closeFaceEnrollmentModal);
+    document.getElementById("btn-capture-face-enroll").addEventListener("click", captureAndSaveFaceEnrollment);
+
     document.getElementById("btn-refresh-points").addEventListener("click", refreshEmployeePoints);
     document.getElementById("btn-open-redeem").addEventListener("click", openRedeemScreen);
     document.getElementById("btn-open-history").addEventListener("click", openHistoryScreen);
@@ -1142,7 +1621,6 @@ document.addEventListener("DOMContentLoaded", () => {
         showView("view-emp-auth");
     });
 
-    // Gerbang awal ke Mode Kasir Warung (sebelum masuk sebagai karyawan)
     document.getElementById("btn-open-cashier-from-auth").addEventListener("click", openCashierEntry);
 
     // Redeem
@@ -1168,7 +1646,7 @@ document.addEventListener("DOMContentLoaded", () => {
         document.getElementById("tab-hist-personal").className = "py-3 text-slate-500";
     });
 
-// Warung Login & Daftar
+    // Warung Login & Daftar
     document.getElementById("btn-back-from-warung-login").addEventListener("click", () => {
         window.history.replaceState({}, "", window.location.pathname);
         if (currentEmployee) renderEmployeeCard();
@@ -1203,43 +1681,50 @@ document.addEventListener("DOMContentLoaded", () => {
     document.getElementById("btn-warung-login").addEventListener("click", handleWarungLogin);
     document.getElementById("btn-warung-register").addEventListener("click", handleWarungRegister);
 
-    // Kasir POS (Khusus operasional warung)
+    // Kasir AI Vision & POS
     const exitCashierToLogin = () => {
         saveWarungSession(null);
-        scannedEmployee = null;
+        setIdentifiedBuyer(null);
         cartItems = [];
-        document.getElementById("cashier-emp-result").classList.add("hidden");
         document.getElementById("cashier-emp-query").value = "";
         openWarungLoginScreen();
     };
     document.getElementById("btn-warung-logout").addEventListener("click", exitCashierToLogin);
     document.getElementById("btn-warung-logout-header").addEventListener("click", exitCashierToLogin);
-
     document.getElementById("btn-open-pos-settings").addEventListener("click", openPosSettingsScreen);
+
+    document.getElementById("btn-start-ai-cam").addEventListener("click", startAiVisionCamera);
+    document.getElementById("btn-stop-ai-cam").addEventListener("click", stopAiVisionCamera);
+    document.getElementById("btn-snap-ai-vision").addEventListener("click", snapAndDetectOneFrameAiVision);
+
     document.getElementById("btn-start-qr-scan").addEventListener("click", startQrScanner);
     document.getElementById("btn-stop-qr-scan").addEventListener("click", stopQrScanner);
     document.getElementById("btn-lookup-emp").addEventListener("click", () => {
         lookupEmployeeInCashier(document.getElementById("cashier-emp-query").value);
     });
+    document.getElementById("btn-quick-enroll-face").addEventListener("click", () => {
+        if (scannedEmployee) openFaceEnrollmentModal(scannedEmployee);
+    });
+
     document.getElementById("cashier-product-search").addEventListener("input", renderCashierProductList);
+    document.getElementById("cashier-unit-select").addEventListener("change", updateAddButtonPreview);
     document.getElementById("cashier-qty-input").addEventListener("input", updateAddButtonPreview);
     document.getElementById("btn-add-to-cart").addEventListener("click", addSelectedProductToCart);
     document.getElementById("btn-process-tx").addEventListener("click", processCashierTransaction);
 
-    // POS Settings
+    // POS Settings (3 Tab: Barang, Nilai Poin, AI Vision)
     document.getElementById("btn-back-from-pos-settings").addEventListener("click", openCashierScreen);
-    document.getElementById("tab-pos-products").addEventListener("click", () => {
-        document.getElementById("section-pos-products").classList.remove("hidden");
-        document.getElementById("section-pos-points").classList.add("hidden");
-        document.getElementById("tab-pos-products").className = "py-3 text-blue-700 border-b-2 border-blue-700";
-        document.getElementById("tab-pos-points").className = "py-3 text-slate-500";
-    });
-    document.getElementById("tab-pos-points").addEventListener("click", () => {
-        document.getElementById("section-pos-points").classList.remove("hidden");
-        document.getElementById("section-pos-products").classList.add("hidden");
-        document.getElementById("tab-pos-points").className = "py-3 text-blue-700 border-b-2 border-blue-700";
-        document.getElementById("tab-pos-products").className = "py-3 text-slate-500";
-    });
+    const setPosTab = (activeTab) => {
+        ["products", "points", "ai"].forEach((t) => {
+            document.getElementById(`section-pos-${t}`).classList.toggle("hidden", t !== activeTab);
+            document.getElementById(`tab-pos-${t}`).className =
+                t === activeTab ? "py-3 text-blue-700 border-b-2 border-blue-700" : "py-3 text-slate-500";
+        });
+    };
+    document.getElementById("tab-pos-products").addEventListener("click", () => setPosTab("products"));
+    document.getElementById("tab-pos-points").addEventListener("click", () => setPosTab("points"));
+    document.getElementById("tab-pos-ai").addEventListener("click", () => setPosTab("ai"));
+
     document.getElementById("btn-add-product").addEventListener("click", handleAddProduct);
     document.getElementById("pos-prod-search").addEventListener("input", renderPosSettingsProducts);
     document.getElementById("btn-cancel-edit-price").addEventListener("click", () => {
@@ -1256,8 +1741,9 @@ document.addEventListener("DOMContentLoaded", () => {
                 : `Aturan aktif saat ini: Rp ${formatRupiah(appSettings.rupiah_per_point)} = 1 Poin`;
     });
     document.getElementById("btn-add-point-rule").addEventListener("click", handleAddPointRule);
+    document.getElementById("btn-save-ai-settings").addEventListener("click", handleSaveAiSettings);
 
-// Routing ketat berdasarkan URL: ?mode=kasir khusus Kasir, tanpa parameter khusus Karyawan
+    // Routing ketat berdasarkan URL
     const urlParams = new URLSearchParams(window.location.search);
     const modeParam = urlParams.get("mode");
 
